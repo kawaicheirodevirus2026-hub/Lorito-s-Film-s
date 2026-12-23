@@ -67,12 +67,7 @@ service cloud.firestore {
               data.streamUrl is string &&
               data.streamUrl.size() >= 8 &&
               data.streamUrl.size() <= 1500 &&
-              data.streamUrl.matches('^https://.*')) ||
-             (data.streamType == 'youtube' &&
-              data.streamUrl is string &&
-              data.streamUrl.size() >= 20 &&
-              data.streamUrl.size() <= 1500 &&
-              data.streamUrl.matches('^https://(www\\.)?youtube(-nocookie)?\\.com/embed/[a-zA-Z0-9_\\-]{11}(\\?.*)?$'));
+              data.streamUrl.matches('^https://.*'));
     }
 
     // --- Entity Validation Blueprints ---

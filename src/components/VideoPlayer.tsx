@@ -17,8 +17,8 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
-  extractYouTubeVideoId,
   formatTime,
+  isUnsupportedEmbedUrl,
   type AudioTrackOption,
   type CatalogItem,
   type Episode,
@@ -106,7 +106,6 @@ export function VideoPlayer({
   const activeStream = audioOptions[activeAudioIndex];
   const streamUrl = activeStream ? activeStream.streamUrl : baseStreamUrl;
   const streamType = activeStream ? activeStream.streamType : baseStreamType;
-  const youtubeVideoId = useMemo(() => extractYouTubeVideoId(streamUrl), [streamUrl]);
   const progressId = episode ? `${media.id}__${episode.id}` : media.id;
 
   const isActiveAudioPortuguese = useMemo(() => {
@@ -190,7 +189,12 @@ export function VideoPlayer({
     if (idx === -1) return null;
     const candidate = sorted
       .slice(idx + 1)
-      .find((e) => e.streamType !== 'none' && e.streamUrl.startsWith('https://'));
+      .find(
+        (e) =>
+          (e.streamType === 'mp4' || e.streamType === 'hls') &&
+          e.streamUrl.startsWith('https://') &&
+          !isUnsupportedEmbedUrl(e.streamUrl)
+      );
     return candidate || null;
   })();
 
@@ -254,13 +258,6 @@ export function VideoPlayer({
 
   // Attach HLS or native MP4 stream
   useEffect(() => {
-    if (youtubeVideoId) {
-      setErrorMessage(null);
-      setIsBuffering(false);
-      setQualities([]);
-      setNextCountdown(null);
-      return;
-    }
     const video = videoRef.current;
     if (!video) return;
 
@@ -273,9 +270,18 @@ export function VideoPlayer({
     setSelectedQuality(-1);
     setNextCountdown(null);
 
-    if (!streamUrl || streamType === 'none' || !streamUrl.startsWith('https://')) {
+    if (
+      !streamUrl ||
+      (streamType !== 'mp4' && streamType !== 'hls') ||
+      !streamUrl.startsWith('https://') ||
+      isUnsupportedEmbedUrl(streamUrl)
+    ) {
       setIsBuffering(false);
-      setErrorMessage('Este título não possui uma fonte de vídeo HTTPS autorizada.');
+      setErrorMessage(
+        isUnsupportedEmbedUrl(streamUrl) || (streamType as string) === 'youtube'
+          ? 'Este título usa um formato de vídeo antigo não suportado. Atualize o link no painel administrativo para um arquivo MP4 ou HLS (.m3u8) HTTPS próprio.'
+          : 'Este título não possui uma fonte de vídeo HTTPS autorizada.'
+      );
       return;
     }
 
@@ -510,78 +516,6 @@ export function VideoPlayer({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
   const hasLanguageMenu = subtitles.length > 0 || audioOptions.length > 1;
-
-  if (youtubeVideoId) {
-    const embedSrc = `https://www.youtube-nocookie.com/embed/${youtubeVideoId}?autoplay=1&rel=0&modestbranding=1&hl=pt-BR&cc_lang_pref=pt`;
-    return (
-      <div
-        ref={containerRef}
-        className="fixed inset-0 z-[70] bg-black flex flex-col select-none"
-      >
-        <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-3 bg-gradient-to-b from-black via-black/95 to-transparent border-b border-zinc-900 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              onClick={handleClose}
-              className="p-2 rounded-full bg-zinc-900 hover:bg-[#e11d2e] text-white transition-colors cursor-pointer shrink-0"
-              aria-label="Fechar player"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="font-display text-sm sm:text-base font-extrabold tracking-tight shrink-0">
-                  <span className="text-[#e11d2e]">Lorito&apos;s</span>{' '}
-                  <span className="text-[#d4af37]">Film&apos;s</span>
-                </span>
-                <span className="text-zinc-600 shrink-0">·</span>
-                <h2 className="font-display text-base sm:text-xl font-bold text-white truncate">
-                  {media.title}
-                </h2>
-              </div>
-              {episode && (
-                <p className="text-xs text-zinc-400 truncate">
-                  T{episode.season}:E{episode.episodeNumber} · {episode.title}
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {audioOptions.length > 1 && (
-              <select
-                value={activeAudioIndex}
-                onChange={(e) => setActiveAudioIndex(Number(e.target.value))}
-                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-semibold text-white cursor-pointer"
-                aria-label="Selecionar áudio"
-              >
-                {audioOptions.map((opt, idx) => (
-                  <option key={`${opt.lang}-${idx}`} value={idx}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              onClick={handleClose}
-              className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-[#e11d2e] border border-zinc-700 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors"
-            >
-              Fechar
-            </button>
-          </div>
-        </div>
-        <div className="flex-1 w-full bg-black relative">
-          <iframe
-            key={youtubeVideoId}
-            src={embedSrc}
-            title={episode ? `${media.title} — ${episode.title}` : media.title}
-            className="w-full h-full border-0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-            referrerPolicy="strict-origin-when-cross-origin"
-            allowFullScreen
-          />
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div

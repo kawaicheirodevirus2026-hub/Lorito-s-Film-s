@@ -41,10 +41,10 @@ import {
 import {
   AGE_RATINGS,
   ALL_GENRES,
-  extractYouTubeVideoId,
   FIELD_LIMITS,
   hasPortugueseAudio,
   isPlayable,
+  isUnsupportedEmbedUrl,
   isValidImageUrl,
   LICENSE_TYPES,
   normalizeStreamInput,
@@ -160,6 +160,10 @@ function loadSavedDraft(): SavedAdminDraft | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SavedAdminDraft;
     if (!parsed || !parsed.draft || typeof parsed.draft !== 'object') return null;
+    const rawType = String(parsed.draft.streamType);
+    if (rawType !== 'mp4' && rawType !== 'hls' && rawType !== 'none') {
+      parsed.draft.streamType = 'mp4';
+    }
     return parsed;
   } catch {
     return null;
@@ -642,7 +646,10 @@ export function AdminPanel({
 
   const handleEditItem = (item: CatalogItem, focusVideoLink = false) => {
     setDraftRestored(false);
-    setDraft({ ...item });
+    const rawType = String(item.streamType);
+    const safeType: StreamType =
+      rawType === 'mp4' || rawType === 'hls' || rawType === 'none' ? rawType : 'mp4';
+    setDraft({ ...item, streamType: safeType });
     setCastInput((item.cast || []).join(', '));
     setEditingExistingId(item.id);
     setTab('editor');
@@ -674,8 +681,15 @@ export function AdminPanel({
     );
     const rawStreamInput = draft.streamUrl.trim() || fallbackAudio?.streamUrl.trim() || '';
     const normalized = normalizeStreamInput(rawStreamInput, draft.streamType);
+    if (normalized.streamUrl && isUnsupportedEmbedUrl(normalized.streamUrl)) {
+      showNotice(
+        'err',
+        'Links do YouTube ou códigos <iframe> não são mais aceitos. Informe um link direto https:// (.mp4 ou .m3u8) ou deixe em branco.'
+      );
+      return;
+    }
     if (normalized.streamUrl && !normalized.streamUrl.startsWith('https://')) {
-      showNotice('err', 'Cole um link https:// (.mp4, .m3u8) ou um link/código embed do YouTube.');
+      showNotice('err', 'Cole um link direto https:// (.mp4 ou .m3u8).');
       return;
     }
     if (!isValidImageUrl(draft.posterUrl) || !isValidImageUrl(draft.backdropUrl)) {
@@ -772,8 +786,15 @@ export function AdminPanel({
       return;
     }
     const epNorm = normalizeStreamInput(epDraft.streamUrl, epDraft.streamType);
+    if (epNorm.streamUrl && isUnsupportedEmbedUrl(epNorm.streamUrl)) {
+      showNotice(
+        'err',
+        'Links do YouTube ou códigos <iframe> não são mais aceitos. Informe um link direto https:// (.mp4 ou .m3u8) ou deixe em branco.'
+      );
+      return;
+    }
     if (epNorm.streamUrl && !epNorm.streamUrl.startsWith('https://')) {
-      showNotice('err', 'Cole um link https:// (.mp4, .m3u8) ou um link/código embed do YouTube.');
+      showNotice('err', 'Cole um link direto https:// (.mp4 ou .m3u8).');
       return;
     }
     if (!isValidImageUrl(epDraft.thumbnailUrl)) {
@@ -1576,7 +1597,6 @@ export function AdminPanel({
                   <option value="none">Nenhum (Apenas Metadados)</option>
                   <option value="mp4">MP4 Direto Autorizado (HTTPS)</option>
                   <option value="hls">HLS Adaptativo .m3u8 (HTTPS)</option>
-                  <option value="youtube">YouTube (Embed Oficial)</option>
                 </select>
               </label>
 
@@ -1593,7 +1613,7 @@ export function AdminPanel({
 
             <label className="block space-y-1.5">
               <span className="text-xs font-bold uppercase tracking-wider text-[#f3dc8c]">
-                Link do Vídeo do Filme (MP4, .m3u8, link do YouTube ou código &lt;iframe&gt;)
+                Link do Vídeo do Filme (MP4 ou HLS .m3u8 direto em HTTPS)
               </span>
               <input
                 id="video-link-field"
@@ -1605,41 +1625,41 @@ export function AdminPanel({
                   const norm = normalizeStreamInput(val, draft.streamType);
                   setDraft((prev) => ({
                     ...prev,
-                    streamUrl: norm.youtubeId ? norm.streamUrl : val,
-                    streamType: norm.youtubeId
-                      ? 'youtube'
-                      : val.trim().startsWith('https://')
+                    streamUrl: val,
+                    streamType:
+                      val.trim().startsWith('https://') && !isUnsupportedEmbedUrl(val)
                         ? norm.streamType
                         : prev.streamType,
                     licenseType:
-                      (norm.youtubeId || val.trim().startsWith('https://')) &&
+                      val.trim().startsWith('https://') &&
+                      !isUnsupportedEmbedUrl(val) &&
                       prev.licenseType === 'Apenas Metadados'
                         ? 'Próprio'
                         : prev.licenseType,
                   }));
                 }}
-                placeholder="https://..., link do YouTube ou cole o código <iframe> completo"
+                placeholder="https://seu-servidor.com/video.mp4 ou .m3u8"
                 className="w-full px-3.5 py-3 rounded-lg bg-zinc-900 border border-[#d4af37]/50 text-sm font-mono text-white placeholder-zinc-500 focus:border-[#d4af37] focus:outline-none"
               />
-              {extractYouTubeVideoId(draft.streamUrl) ? (
-                <p className="text-[11px] text-emerald-400 font-medium">
-                  Vídeo do YouTube reconhecido ({extractYouTubeVideoId(draft.streamUrl)}) — ao
-                  salvar, ficará disponível para assistir!
+              {isUnsupportedEmbedUrl(draft.streamUrl) ? (
+                <p className="text-[11px] text-amber-300 font-medium">
+                  Este link é de um embed de terceiros não suportado. Substitua por um link direto{' '}
+                  <strong>https://</strong> (.mp4 ou .m3u8) ou limpe o campo para manter apenas os
+                  metadados.
                 </p>
               ) : draft.streamUrl.trim().startsWith('https://') ? (
                 <p className="text-[11px] text-emerald-400 font-medium">
-                  Link válido — ao salvar, este título ficará disponível para assistir.
+                  Link válido — ao salvar, este título ficará disponível para assistir no player
+                  próprio.
                 </p>
               ) : draft.streamUrl.trim().length > 0 ? (
                 <p className="text-[11px] text-red-300 font-medium">
-                  Cole um link <strong>https://</strong> (.mp4/.m3u8), link do YouTube ou o código{' '}
-                  <strong>&lt;iframe&gt;</strong>.
+                  Cole um link direto <strong>https://</strong> (.mp4 ou .m3u8).
                 </p>
               ) : (
                 <p className="text-[11px] text-amber-300">
-                  Cole um link direto <strong>https://</strong> (.mp4 ou .m3u8), link do{' '}
-                  <strong>YouTube</strong> ou código <strong>&lt;iframe&gt;</strong> para liberar o
-                  play. Sem link, o título fica como <strong>Indisponível</strong>.
+                  Cole um link direto <strong>https://</strong> (.mp4 ou .m3u8) para liberar o play
+                  no player próprio. Sem link, o título fica como <strong>Indisponível</strong>.
                 </p>
               )}
             </label>
@@ -1914,7 +1934,12 @@ export function AdminPanel({
                     </div>
                     <button
                       onClick={() => {
-                        setEpDraft({ ...ep });
+                        const rawType = String(ep.streamType);
+                        const safeType: StreamType =
+                          rawType === 'mp4' || rawType === 'hls' || rawType === 'none'
+                            ? rawType
+                            : 'mp4';
+                        setEpDraft({ ...ep, streamType: safeType });
                         setEditingEpId(ep.id);
                       }}
                       className="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[#d4af37] cursor-pointer"
@@ -2003,7 +2028,6 @@ export function AdminPanel({
                 >
                   <option value="mp4">MP4 (HTTPS)</option>
                   <option value="hls">HLS (HTTPS)</option>
-                  <option value="youtube">YouTube (Embed Oficial)</option>
                   <option value="none">Sem fonte</option>
                 </select>
               </label>
@@ -2028,7 +2052,7 @@ export function AdminPanel({
             />
             <label className="block space-y-1">
               <span className="text-xs text-zinc-400">
-                Link do Episódio (HTTPS, YouTube ou código &lt;iframe&gt;)
+                Link do Episódio (MP4 ou HLS .m3u8 direto em HTTPS)
               </span>
               <input
                 type="text"
@@ -2038,17 +2062,21 @@ export function AdminPanel({
                   const norm = normalizeStreamInput(val, epDraft.streamType);
                   setEpDraft((prev) => ({
                     ...prev,
-                    streamUrl: norm.youtubeId ? norm.streamUrl : val,
-                    streamType: norm.youtubeId
-                      ? 'youtube'
-                      : val.trim().startsWith('https://')
+                    streamUrl: val,
+                    streamType:
+                      val.trim().startsWith('https://') && !isUnsupportedEmbedUrl(val)
                         ? norm.streamType
                         : prev.streamType,
                   }));
                 }}
-                placeholder="https://..., link do YouTube ou <iframe>"
+                placeholder="https://seu-servidor.com/episodio.mp4 ou .m3u8"
                 className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
               />
+              {isUnsupportedEmbedUrl(epDraft.streamUrl) && (
+                <p className="text-[11px] text-amber-300 font-medium">
+                  Embed de terceiros não suportado. Use um link direto HTTPS (.mp4 ou .m3u8).
+                </p>
+              )}
             </label>
             <button
               type="submit"

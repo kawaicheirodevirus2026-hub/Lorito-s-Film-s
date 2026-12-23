@@ -18,6 +18,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase/config';
 import {
   FIELD_LIMITS,
   ID_PATTERN,
+  isUnsupportedEmbedUrl,
   sanitizeId,
   type CatalogItem,
   type Episode,
@@ -100,8 +101,8 @@ function prepareCatalogPayload(
       ? ''
       : (item.streamUrl || '').trim().slice(0, FIELD_LIMITS.streamUrl);
 
-  if (safeStreamType !== 'none' && !safeStreamUrl.startsWith('https://')) {
-    throw new Error('A URL de reprodução autorizada deve começar com https://');
+  if (safeStreamType !== 'none' && (!safeStreamUrl.startsWith('https://') || isUnsupportedEmbedUrl(safeStreamUrl))) {
+    throw new Error('A URL de reprodução deve ser um link direto https:// (.mp4 ou .m3u8).');
   }
 
   const genres = item.genres
@@ -160,8 +161,8 @@ function prepareEpisodePayload(ep: Episode, mediaId: string, isCreate: boolean):
   const safeStreamUrl =
     ep.streamType === 'none' ? '' : (ep.streamUrl || '').trim().slice(0, FIELD_LIMITS.streamUrl);
 
-  if (ep.streamType !== 'none' && !safeStreamUrl.startsWith('https://')) {
-    throw new Error('A URL do episódio deve começar com https://');
+  if (ep.streamType !== 'none' && (!safeStreamUrl.startsWith('https://') || isUnsupportedEmbedUrl(safeStreamUrl))) {
+    throw new Error('A URL do episódio deve ser um link direto https:// (.mp4 ou .m3u8).');
   }
 
   const payload: Record<string, unknown> = {
