@@ -1,0 +1,6 @@
+{
+  "name": "Lorito's Film's",
+  "description": "Plataforma profissional de streaming de filmes e séries com fontes oficiais autorizadas, player integrado, busca inteligente e painel administrativo protegido.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

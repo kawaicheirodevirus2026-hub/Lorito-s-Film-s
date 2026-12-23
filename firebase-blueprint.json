@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Filme ou série cadastrado no catálogo do Lorito's Film's com status explícito de direitos de reprodução.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "originalTitle": { "type": "string", "maxLength": 140 },
+        "type": { "type": "string", "enum": ["movie", "series"] },
+        "origin": { "type": "string", "enum": ["Nacional", "Internacional"] },
+        "synopsis": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "genres": { "type": "array", "description": "Até 8 gêneros" },
+        "year": { "type": "number" },
+        "rating": { "type": "number" },
+        "ageRating": { "type": "string", "maxLength": 10 },
+        "language": { "type": "string", "maxLength": 40 },
+        "durationLabel": { "type": "string", "maxLength": 30 },
+        "durationSeconds": { "type": "number" },
+        "posterUrl": { "type": "string", "maxLength": 1000 },
+        "backdropUrl": { "type": "string", "maxLength": 1000 },
+        "director": { "type": "string", "maxLength": 120 },
+        "cast": { "type": "array", "description": "Até 15 nomes" },
+        "licenseType": { "type": "string", "enum": ["Domínio Público", "Creative Commons", "Licenciado", "Próprio", "Apenas Metadados"] },
+        "sourceLabel": { "type": "string", "maxLength": 140 },
+        "streamUrl": { "type": "string", "maxLength": 1500 },
+        "streamType": { "type": "string", "enum": ["mp4", "hls", "none"] },
+        "featured": { "type": "boolean" },
+        "topRank": { "type": "number" },
+        "active": { "type": "boolean" },
+        "subtitles": { "type": "array", "description": "Até 12 faixas de legenda WebVTT" },
+        "audioTracks": { "type": "array", "description": "Até 10 versões de áudio/dublagem autorizadas" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "type", "origin", "synopsis", "genres", "year", "rating", "ageRating", "language", "durationLabel", "durationSeconds", "posterUrl", "backdropUrl", "licenseType", "sourceLabel", "streamUrl", "streamType", "featured", "topRank", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Episode": {
+      "title": "Episode",
+      "description": "Episódio pertencente a uma temporada de uma série.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mediaId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "season": { "type": "number" },
+        "episodeNumber": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "synopsis": { "type": "string", "maxLength": 1500 },
+        "durationLabel": { "type": "string", "maxLength": 30 },
+        "durationSeconds": { "type": "number" },
+        "thumbnailUrl": { "type": "string", "maxLength": 1000 },
+        "streamUrl": { "type": "string", "maxLength": 1500 },
+        "streamType": { "type": "string", "enum": ["mp4", "hls", "none"] },
+        "subtitles": { "type": "array", "description": "Até 12 faixas de legenda WebVTT" },
+        "audioTracks": { "type": "array", "description": "Até 10 versões de áudio/dublagem autorizadas" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "mediaId", "season", "episodeNumber", "title", "synopsis", "durationLabel", "durationSeconds", "thumbnailUrl", "streamUrl", "streamType", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado do usuário autenticado (sem campos de privilégio graváveis pelo cliente).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "createdAt", "updatedAt"]
+    },
+    "WatchlistEntry": {
+      "title": "WatchlistEntry",
+      "description": "Item salvo em Minha Lista pelo usuário.",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "posterUrl": { "type": "string", "maxLength": 1000 },
+        "type": { "type": "string", "enum": ["movie", "series"] },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaId", "userId", "title", "posterUrl", "type", "addedAt"]
+    },
+    "PlaybackProgress": {
+      "title": "PlaybackProgress",
+      "description": "Progresso de reprodução online para retomar de onde parou.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mediaId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "episodeId": { "type": "string", "maxLength": 128 },
+        "season": { "type": "number" },
+        "episodeNumber": { "type": "number" },
+        "episodeTitle": { "type": "string", "maxLength": 140 },
+        "title": { "type": "string", "maxLength": 140 },
+        "backdropUrl": { "type": "string", "maxLength": 1000 },
+        "positionSeconds": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "mediaId", "title", "backdropUrl", "positionSeconds", "durationSeconds", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro confiável de administrador autorizado.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/catalog/{mediaId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Catálogo global de filmes e séries autorizados (leitura pública somente de ativos; escrita exclusiva de admins)."
+    },
+    "/catalog/{mediaId}/episodes/{episodeId}": {
+      "schema": { "$ref": "#/entities/Episode" },
+      "description": "Temporadas e episódios vinculados a séries do catálogo."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado isolado por proprietário ou admin."
+    },
+    "/users/{uid}/watchlist/{mediaId}": {
+      "schema": { "$ref": "#/entities/WatchlistEntry" },
+      "description": "Minha Lista privada de cada usuário."
+    },
+    "/users/{uid}/progress/{progressId}": {
+      "schema": { "$ref": "#/entities/PlaybackProgress" },
+      "description": "Histórico de progresso de reprodução online para retomar vídeos."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Lista confiável de UIDs administradores."
+    }
+  }
+}

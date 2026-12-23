@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Barlow Condensed", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-cinema-bg: #09090b;
+  --color-cinema-surface: #111114;
+  --color-cinema-card: #16161b;
+  --color-cinema-red: #e11d2e;
+  --color-cinema-red-hover: #be1222;
+  --color-cinema-gold: #d4af37;
+}
+
+@layer base {
+  html {
+    background-color: #09090b;
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: #09090b;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Custom sleek dark scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #09090b;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #27272a;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3f3f46;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Signature outlined red typography matching reference screenshot */
+.top10-outline {
+  font-family: var(--font-display);
+  color: transparent;
+  -webkit-text-stroke: 2px #e11d2e;
+  paint-order: stroke fill;
+  letter-spacing: 0.02em;
+}
+
+.top10-rank-num {
+  font-family: var(--font-display);
+  color: #09090b;
+  -webkit-text-stroke: 2.5px rgba(225, 29, 46, 0.85);
+  paint-order: stroke fill;
+  line-height: 0.82;
+  letter-spacing: -0.04em;
+  user-select: none;
+}
+
+@media (max-width: 640px) {
+  .top10-outline {
+    -webkit-text-stroke: 1.5px #e11d2e;
+  }
+  .top10-rank-num {
+    -webkit-text-stroke: 2px rgba(225, 29, 46, 0.85);
+  }
+}
+
+/* Hide scrollbar for clean horizontal carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Safe area padding for Android/mobile bottom nav */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Hero subtle diagonal red cinematic accent line */
+.hero-red-slash {
+  background: linear-gradient(
+    118deg,
+    transparent 0%,
+    transparent 49.6%,
+    rgba(225, 29, 46, 0.45) 49.85%,
+    rgba(225, 29, 46, 0.12) 50.25%,
+    transparent 50.8%
+  );
+}
+
+/* Cinematic WebVTT subtitles */
+video::cue {
+  background-color: rgba(9, 9, 11, 0.78);
+  color: #fafafa;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  font-size: clamp(0.95rem, 1.8vw, 1.25rem);
+  font-weight: 600;
+  line-height: 1.35;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
