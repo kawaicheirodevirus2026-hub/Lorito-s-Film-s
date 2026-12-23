@@ -1,6 +1,6 @@
 export type MediaType = 'movie' | 'series';
 export type OriginType = 'Nacional' | 'Internacional';
-export type StreamType = 'mp4' | 'hls' | 'none';
+export type StreamType = 'mp4' | 'hls' | 'youtube' | 'none';
 export type LicenseType =
   | 'Domínio Público'
   | 'Creative Commons'
@@ -47,12 +47,30 @@ export const FIELD_LIMITS = {
   language: 40,
   durationLabel: 30,
   url: 1000,
+  imageUrl: 150000,
   streamUrl: 1500,
   director: 120,
   castMember: 80,
   maxCast: 15,
   sourceLabel: 140,
 } as const;
+
+export function isValidImageUrl(val: string | undefined): boolean {
+  const trimmed = (val || '').trim();
+  if (!trimmed) return true;
+  if (trimmed.length <= FIELD_LIMITS.url && (trimmed.startsWith('https://') || trimmed.startsWith('/assets/'))) {
+    return true;
+  }
+  if (
+    trimmed.length <= FIELD_LIMITS.imageUrl &&
+    (trimmed.startsWith('data:image/jpeg;base64,') ||
+      trimmed.startsWith('data:image/png;base64,') ||
+      trimmed.startsWith('data:image/webp;base64,'))
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
@@ -67,10 +85,78 @@ export function sanitizeId(raw: string): string {
   return cleaned || `item-${Date.now()}`;
 }
 
+const YOUTUBE_ID_PATTERN = /^[a-zA-Z0-9_-]{11}$/;
+
+/**
+ * Safely extracts an 11-character YouTube video ID from a URL or an official <iframe> snippet.
+ * Returns null for anything that is not a valid YouTube video reference.
+ */
+export function extractYouTubeVideoId(raw: string | undefined): string | null {
+  if (!raw) return null;
+  let candidate = raw.trim();
+  // If user pasted full <iframe> HTML, extract only its src attribute
+  const iframeSrcMatch = candidate.match(/<iframe[^>]*\bsrc=["']([^"']+)["']/i);
+  if (iframeSrcMatch) {
+    candidate = iframeSrcMatch[1].trim();
+  }
+  if (!candidate) return null;
+
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    let id = '';
+    if (host === 'youtu.be') {
+      id = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+    } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      if (parsed.pathname === '/watch') {
+        id = parsed.searchParams.get('v') || '';
+      } else if (
+        parsed.pathname.startsWith('/embed/') ||
+        parsed.pathname.startsWith('/shorts/') ||
+        parsed.pathname.startsWith('/live/')
+      ) {
+        id = parsed.pathname.split('/')[2] || '';
+      }
+    }
+    return YOUTUBE_ID_PATTERN.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildYouTubeEmbedUrl(videoId: string): string {
+  return `https://www.youtube-nocookie.com/embed/${videoId}`;
+}
+
+export function normalizeStreamInput(
+  raw: string | undefined,
+  preferredType: StreamType = 'mp4'
+): { streamUrl: string; streamType: StreamType; youtubeId: string | null } {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return { streamUrl: '', streamType: 'none', youtubeId: null };
+  }
+  const ytId = extractYouTubeVideoId(trimmed);
+  if (ytId) {
+    return {
+      streamUrl: buildYouTubeEmbedUrl(ytId),
+      streamType: 'youtube',
+      youtubeId: ytId,
+    };
+  }
+  const isHls = preferredType === 'hls' || trimmed.toLowerCase().includes('.m3u8');
+  return {
+    streamUrl: trimmed,
+    streamType: isHls ? 'hls' : 'mp4',
+    youtubeId: null,
+  };
+}
+
 export function isPlayable(item: { streamType: StreamType; streamUrl: string }): boolean {
+  if (!item.streamUrl || typeof item.streamUrl !== 'string') return false;
+  if (extractYouTubeVideoId(item.streamUrl)) return true;
   return (
-    (item.streamType === 'mp4' || item.streamType === 'hls') &&
-    typeof item.streamUrl === 'string' &&
+    (item.streamType === 'mp4' || item.streamType === 'hls' || item.streamType === 'youtube') &&
     item.streamUrl.startsWith('https://')
   );
 }

@@ -33,10 +33,18 @@ import {
 } from './types/media';
 import { Lock, Play } from 'lucide-react';
 
+const VALID_TABS: ActiveTab[] = ['home', 'movies', 'series', 'categories', 'watchlist', 'admin'];
+
+function readInitialTab(): ActiveTab {
+  if (typeof window === 'undefined') return 'home';
+  const raw = window.location.hash.replace(/^#/, '') as ActiveTab;
+  return VALID_TABS.includes(raw) ? raw : 'home';
+}
+
 export default function App() {
   const { user, authReady, isAdmin } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(readInitialTab);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [firestoreIds, setFirestoreIds] = useState<Set<string>>(new Set());
   const [loadingCatalog, setLoadingCatalog] = useState(true);
@@ -248,6 +256,12 @@ export default function App() {
 
   const handleSelectTab = (tab: ActiveTab) => {
     setActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      const nextHash = tab === 'home' ? '' : `#${tab}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, '', nextHash || window.location.pathname + window.location.search);
+      }
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -412,7 +426,7 @@ export default function App() {
 
             <PosterRow
               title="Recomendados para Você"
-              subtitle="Filmes completos e curtas premiados com reprodução legal autorizada"
+              subtitle="Filmes completos e curtas premiados para assistir agora"
               items={publicCatalog.filter((i) => isPlayable(i))}
               onSelect={setDetailItem}
               onPlay={(item) => void handlePlay(item)}
@@ -510,9 +524,23 @@ export default function App() {
             <span>·</span>
             <span>Sua plataforma de filmes e séries online</span>
           </div>
-          <p className="text-center sm:text-right">
-            © {new Date().getFullYear()} Lorito&apos;s Film&apos;s · Todos os direitos reservados.
-          </p>
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-4">
+            <p className="text-center sm:text-right">
+              © 2026/2027 Lorito&apos;s Film&apos;s · Todos os direitos reservados.
+            </p>
+            <button
+              onClick={() => handleSelectTab('admin')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                activeTab === 'admin'
+                  ? 'border-[#d4af37] bg-[#d4af37]/15 text-[#d4af37]'
+                  : 'border-zinc-800 text-zinc-400 hover:border-[#d4af37]/60 hover:text-[#d4af37]'
+              }`}
+              aria-label="Abrir Área Administrativa"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              Área Administrativa
+            </button>
+          </div>
         </div>
       </footer>
 
@@ -543,6 +571,9 @@ export default function App() {
             setDetailItem(null);
             setAdminEditTarget(item);
             setActiveTab('admin');
+            if (typeof window !== 'undefined') {
+              window.history.replaceState(null, '', '#admin');
+            }
           }}
         />
       )}

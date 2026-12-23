@@ -17,6 +17,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  extractYouTubeVideoId,
   formatTime,
   type AudioTrackOption,
   type CatalogItem,
@@ -66,6 +67,9 @@ export function VideoPlayer({
   const hideControlsTimerRef = useRef<number | null>(null);
   const lastSavedTimeRef = useRef<number>(0);
   const switchSeekRef = useRef<number | null>(null);
+  const userPausedRef = useRef<boolean>(false);
+  const switchingStreamRef = useRef<boolean>(false);
+  const lastMediaKeyRef = useRef<string>('');
 
   const baseStreamUrl = episode ? episode.streamUrl : media.streamUrl;
   const baseStreamType = episode ? episode.streamType : media.streamType;
@@ -102,6 +106,7 @@ export function VideoPlayer({
   const activeStream = audioOptions[activeAudioIndex];
   const streamUrl = activeStream ? activeStream.streamUrl : baseStreamUrl;
   const streamType = activeStream ? activeStream.streamType : baseStreamType;
+  const youtubeVideoId = useMemo(() => extractYouTubeVideoId(streamUrl), [streamUrl]);
   const progressId = episode ? `${media.id}__${episode.id}` : media.id;
 
   const isActiveAudioPortuguese = useMemo(() => {
@@ -124,10 +129,15 @@ export function VideoPlayer({
   const [ccOpen, setCcOpen] = useState(false);
 
   useEffect(() => {
+    const key = `${media.id}__${episode?.id || ''}`;
+    if (lastMediaKeyRef.current === key) return;
+    lastMediaKeyRef.current = key;
+    userPausedRef.current = false;
+    switchingStreamRef.current = false;
     setActiveAudioIndex(0);
     setActiveSubLang(
-      (audioOptions[0]?.lang.toLowerCase().startsWith('pt') ||
-        (!audioOptions[0] && media.language.toLowerCase().includes('portugu')))
+      audioOptions[0]?.lang.toLowerCase().startsWith('pt') ||
+        (!audioOptions[0] && media.language.toLowerCase().includes('portugu'))
         ? 'off'
         : preferredPtSubLang
     );
@@ -212,6 +222,26 @@ export function VideoPlayer({
     [duration, episode, media, onSaveProgress, progressId]
   );
 
+  const stopPlaybackNow = useCallback(() => {
+    const video = videoRef.current;
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    userPausedRef.current = true;
+    persistProgress(true);
+    stopPlaybackNow();
+    onClose();
+  }, [onClose, persistProgress, stopPlaybackNow]);
+
   const resetHideTimer = useCallback(() => {
     setShowControls(true);
     if (hideControlsTimerRef.current) window.clearTimeout(hideControlsTimerRef.current);
@@ -224,8 +254,18 @@ export function VideoPlayer({
 
   // Attach HLS or native MP4 stream
   useEffect(() => {
+    if (youtubeVideoId) {
+      setErrorMessage(null);
+      setIsBuffering(false);
+      setQualities([]);
+      setNextCountdown(null);
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
+
+    let cancelled = false;
+    let onMeta: (() => void) | null = null;
 
     setErrorMessage(null);
     setIsBuffering(true);
@@ -254,6 +294,23 @@ export function VideoPlayer({
       }
     };
 
+    const tryAutoPlay = () => {
+      switchingStreamRef.current = false;
+      if (cancelled || userPausedRef.current) {
+        setIsBuffering(false);
+        setIsPlaying(false);
+        setShowControls(true);
+        return;
+      }
+      void video.play().catch(() => {
+        if (!cancelled) {
+          setIsBuffering(false);
+          setIsPlaying(false);
+          setShowControls(true);
+        }
+      });
+    };
+
     if (streamType === 'hls' && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
@@ -264,6 +321,7 @@ export function VideoPlayer({
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (cancelled) return;
         const opts: QualityOption[] = [{ index: -1, label: 'Auto' }];
         hls.levels.forEach((lvl, idx) => {
           const label = lvl.height ? `${lvl.height}p` : `${Math.round(lvl.bitrate / 1000)} kbps`;
@@ -273,10 +331,11 @@ export function VideoPlayer({
         });
         setQualities(opts);
         seekToTarget();
-        void video.play().catch(() => setIsBuffering(false));
+        tryAutoPlay();
       });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (cancelled) return;
         if (data.fatal) {
           setIsBuffering(false);
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
@@ -291,19 +350,27 @@ export function VideoPlayer({
     } else {
       video.src = streamUrl;
       video.load();
-      const onMeta = () => {
+      onMeta = () => {
+        if (cancelled) return;
         seekToTarget();
-        void video.play().catch(() => setIsBuffering(false));
+        tryAutoPlay();
       };
       video.addEventListener('loadedmetadata', onMeta, { once: true });
     }
 
     return () => {
+      cancelled = true;
+      if (onMeta) {
+        video.removeEventListener('loadedmetadata', onMeta);
+      }
       persistProgress(true);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamUrl, streamType, reloadNonce]);
@@ -337,9 +404,13 @@ export function VideoPlayer({
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) {
+      userPausedRef.current = false;
       void v.play().catch(() => setErrorMessage('Falha ao iniciar reprodução neste navegador.'));
     } else {
+      userPausedRef.current = true;
       v.pause();
+      setIsPlaying(false);
+      setShowControls(true);
       persistProgress(true);
     }
     resetHideTimer();
@@ -402,22 +473,24 @@ export function VideoPlayer({
       } else if (e.key === 'c' || e.key === 'C') {
         if (subtitles.length > 0) setCcOpen((o) => !o);
       } else if (e.key === 'Escape' && !document.fullscreenElement) {
-        persistProgress(true);
-        onClose();
+        handleClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, persistProgress, seekBy, subtitles.length, toggleFullscreen, toggleMute, togglePlay]);
+  }, [handleClose, seekBy, subtitles.length, toggleFullscreen, toggleMute, togglePlay]);
 
   const handleSwitchAudio = (idx: number) => {
     if (idx === activeAudioIndex) {
       setCcOpen(false);
       return;
     }
-    if (videoRef.current && Number.isFinite(videoRef.current.currentTime)) {
-      switchSeekRef.current = videoRef.current.currentTime;
+    const v = videoRef.current;
+    if (v && Number.isFinite(v.currentTime)) {
+      switchSeekRef.current = v.currentTime;
     }
+    userPausedRef.current = v ? v.paused : false;
+    switchingStreamRef.current = true;
     setActiveAudioIndex(idx);
     setCcOpen(false);
   };
@@ -437,6 +510,78 @@ export function VideoPlayer({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
   const hasLanguageMenu = subtitles.length > 0 || audioOptions.length > 1;
+
+  if (youtubeVideoId) {
+    const embedSrc = `https://www.youtube-nocookie.com/embed/${youtubeVideoId}?autoplay=1&rel=0&modestbranding=1&hl=pt-BR&cc_lang_pref=pt`;
+    return (
+      <div
+        ref={containerRef}
+        className="fixed inset-0 z-[70] bg-black flex flex-col select-none"
+      >
+        <div className="flex items-center justify-between gap-4 px-4 sm:px-6 py-3 bg-gradient-to-b from-black via-black/95 to-transparent border-b border-zinc-900 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={handleClose}
+              className="p-2 rounded-full bg-zinc-900 hover:bg-[#e11d2e] text-white transition-colors cursor-pointer shrink-0"
+              aria-label="Fechar player"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-display text-sm sm:text-base font-extrabold tracking-tight shrink-0">
+                  <span className="text-[#e11d2e]">Lorito&apos;s</span>{' '}
+                  <span className="text-[#d4af37]">Film&apos;s</span>
+                </span>
+                <span className="text-zinc-600 shrink-0">·</span>
+                <h2 className="font-display text-base sm:text-xl font-bold text-white truncate">
+                  {media.title}
+                </h2>
+              </div>
+              {episode && (
+                <p className="text-xs text-zinc-400 truncate">
+                  T{episode.season}:E{episode.episodeNumber} · {episode.title}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {audioOptions.length > 1 && (
+              <select
+                value={activeAudioIndex}
+                onChange={(e) => setActiveAudioIndex(Number(e.target.value))}
+                className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-semibold text-white cursor-pointer"
+                aria-label="Selecionar áudio"
+              >
+                {audioOptions.map((opt, idx) => (
+                  <option key={`${opt.lang}-${idx}`} value={idx}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              onClick={handleClose}
+              className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-[#e11d2e] border border-zinc-700 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 w-full bg-black relative">
+          <iframe
+            key={youtubeVideoId}
+            src={embedSrc}
+            title={episode ? `${media.title} — ${episode.title}` : media.title}
+            className="w-full h-full border-0"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+            referrerPolicy="strict-origin-when-cross-origin"
+            allowFullScreen
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -458,11 +603,15 @@ export function VideoPlayer({
         }}
         onDoubleClick={() => void toggleFullscreen()}
         onPlay={() => {
+          userPausedRef.current = false;
           setIsPlaying(true);
           setIsBuffering(false);
           resetHideTimer();
         }}
         onPause={() => {
+          if (!switchingStreamRef.current) {
+            userPausedRef.current = true;
+          }
           setIsPlaying(false);
           setShowControls(true);
           persistProgress(true);
@@ -532,10 +681,7 @@ export function VideoPlayer({
                 Tentar novamente
               </button>
               <button
-                onClick={() => {
-                  persistProgress(true);
-                  onClose();
-                }}
+                onClick={handleClose}
                 className="px-5 py-2.5 rounded-lg border border-zinc-700 text-zinc-200 hover:bg-zinc-800 text-sm font-semibold cursor-pointer"
               >
                 Voltar
@@ -602,10 +748,7 @@ export function VideoPlayer({
       >
         <div className="flex items-center justify-between gap-4">
           <button
-            onClick={() => {
-              persistProgress(true);
-              onClose();
-            }}
+            onClick={handleClose}
             className="inline-flex items-center gap-2.5 text-white hover:text-[#e11d2e] transition-colors cursor-pointer min-h-[44px]"
           >
             <ArrowLeft className="w-6 h-6" />

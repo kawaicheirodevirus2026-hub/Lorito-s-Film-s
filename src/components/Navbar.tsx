@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
-  Clapperboard,
   Film,
   Home,
   LayoutGrid,
   LogOut,
   Search,
-  ShieldCheck,
   Tv,
   User as UserIcon,
 } from 'lucide-react';
@@ -30,7 +28,7 @@ const NAV_LINKS: Array<{ id: ActiveTab; label: string }> = [
 ];
 
 export function Navbar({ activeTab, onSelectTab, onOpenSearch, watchlistCount }: NavbarProps) {
-  const { user, isAdmin, loginWithGoogle, logout } = useAuth();
+  const { user, loginWithGoogle, logout } = useAuth();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -96,21 +94,6 @@ export function Navbar({ activeTab, onSelectTab, onOpenSearch, watchlistCount }:
                 </button>
               );
             })}
-            {isAdmin && (
-              <button
-                onClick={() => onSelectTab('admin')}
-                className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  activeTab === 'admin'
-                    ? 'text-[#d4af37]'
-                    : 'text-[#d4af37]/85 hover:text-[#d4af37]'
-                }`}
-              >
-                Admin
-                {activeTab === 'admin' && (
-                  <span className="absolute left-0 right-0 -bottom-0.5 h-[2px] bg-[#d4af37] rounded-full" />
-                )}
-              </button>
-            )}
           </nav>
 
           {/* Zone 3: Search icon + Login / Account menu */}
@@ -178,18 +161,6 @@ export function Navbar({ activeTab, onSelectTab, onOpenSearch, watchlistCount }:
                         {watchlistCount}
                       </span>
                     </button>
-                    {isAdmin && (
-                      <button
-                        onClick={() => {
-                          onSelectTab('admin');
-                          setMenuOpen(false);
-                        }}
-                        className="w-full px-4 py-2.5 text-left text-sm text-[#d4af37] hover:bg-zinc-800/80 flex items-center gap-2.5 cursor-pointer"
-                      >
-                        <ShieldCheck className="w-4 h-4" />
-                        Painel Administrativo
-                      </button>
-                    )}
                     <button
                       onClick={() => {
                         setMenuOpen(false);
@@ -220,9 +191,7 @@ export function Navbar({ activeTab, onSelectTab, onOpenSearch, watchlistCount }:
               { id: 'movies', label: 'Filmes', icon: Film },
               { id: 'series', label: 'Séries', icon: Tv },
               { id: 'categories', label: 'Gêneros', icon: LayoutGrid },
-              isAdmin
-                ? { id: 'admin', label: 'Admin', icon: Clapperboard }
-                : { id: 'watchlist', label: 'Lista', icon: Bookmark },
+              { id: 'watchlist', label: 'Lista', icon: Bookmark },
             ] as Array<{ id: ActiveTab; label: string; icon: typeof Home }>
           ).map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
@@ -232,9 +201,7 @@ export function Navbar({ activeTab, onSelectTab, onOpenSearch, watchlistCount }:
                 onClick={() => onSelectTab(id)}
                 className={`flex flex-col items-center justify-center h-full min-h-[44px] transition-colors cursor-pointer ${
                   active
-                    ? id === 'admin'
-                      ? 'text-[#d4af37]'
-                      : 'text-[#e11d2e]'
+                    ? 'text-[#e11d2e]'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >

@@ -223,10 +223,10 @@ export function TitleDetailModal({
             {isAdmin && (
               <button
                 onClick={() => onAdminEdit(item)}
-                className="inline-flex items-center gap-2 px-4 py-3 min-h-[44px] rounded border border-[#d4af37]/50 text-[#d4af37] hover:bg-[#d4af37]/10 text-xs font-bold uppercase tracking-wider cursor-pointer ml-auto"
+                className="inline-flex items-center gap-2 px-5 py-3 min-h-[44px] rounded bg-[#d4af37] hover:bg-[#e5c14d] text-black text-sm font-bold uppercase tracking-wider cursor-pointer"
               >
                 <Edit3 className="w-4 h-4" />
-                Editar no Admin
+                Editar {item.type === 'series' ? 'Série' : 'Filme'}
               </button>
             )}
           </div>

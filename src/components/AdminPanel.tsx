@@ -3,20 +3,23 @@ import {
   CheckCircle2,
   Database,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
   Globe,
+  KeyRound,
   Layers,
   Lock,
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   Trash2,
   Tv,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { CoverImageField, type GalleryImageOption } from './CoverImageField';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   deleteCatalogItem,
   deleteEpisode,
@@ -38,9 +41,13 @@ import {
 import {
   AGE_RATINGS,
   ALL_GENRES,
+  extractYouTubeVideoId,
   FIELD_LIMITS,
+  hasPortugueseAudio,
   isPlayable,
+  isValidImageUrl,
   LICENSE_TYPES,
+  normalizeStreamInput,
   sanitizeId,
   type CatalogItem,
   type Episode,
@@ -60,6 +67,145 @@ interface AdminPanelProps {
 }
 
 type AdminTab = 'catalog' | 'editor' | 'episodes' | 'import' | 'sync';
+
+type CatalogShelfId =
+  | 'all'
+  | 'hero'
+  | 'top10'
+  | 'dubbed'
+  | 'subtitled'
+  | 'movies'
+  | 'series'
+  | 'action'
+  | 'horror'
+  | 'comedy'
+  | 'animation'
+  | 'inactive';
+
+const CATALOG_SHELVES: Array<{ id: CatalogShelfId; label: string }> = [
+  { id: 'all', label: 'Todos' },
+  { id: 'hero', label: 'Banner Principal' },
+  { id: 'top10', label: 'Top 10' },
+  { id: 'dubbed', label: 'Dublados PT-BR' },
+  { id: 'subtitled', label: 'Legendados / Outros' },
+  { id: 'movies', label: 'Filmes' },
+  { id: 'series', label: 'Séries' },
+  { id: 'action', label: 'Ação e Aventura' },
+  { id: 'horror', label: 'Terror e Suspense' },
+  { id: 'comedy', label: 'Comédia e Romance' },
+  { id: 'animation', label: 'Animação' },
+  { id: 'inactive', label: 'Inativos' },
+];
+
+function matchesShelf(item: CatalogItem, shelf: CatalogShelfId): boolean {
+  switch (shelf) {
+    case 'hero':
+      return item.active && item.featured && isPlayable(item);
+    case 'top10':
+      return item.active && item.topRank >= 1 && item.topRank <= 10;
+    case 'dubbed':
+      return hasPortugueseAudio(item);
+    case 'subtitled':
+      return !hasPortugueseAudio(item) && isPlayable(item);
+    case 'movies':
+      return item.type === 'movie';
+    case 'series':
+      return item.type === 'series';
+    case 'action':
+      return item.genres.includes('Ação') || item.genres.includes('Aventura');
+    case 'horror':
+      return item.genres.includes('Terror') || item.genres.includes('Suspense');
+    case 'comedy':
+      return item.genres.includes('Comédia') || item.genres.includes('Romance');
+    case 'animation':
+      return item.genres.includes('Animação');
+    case 'inactive':
+      return !item.active;
+    default:
+      return true;
+  }
+}
+
+function getDraftDestinations(item: CatalogItem): string[] {
+  if (!item.active) return [];
+  const places: string[] = [];
+  const playable = isPlayable(item);
+  if (item.featured && playable) places.push('Banner Principal');
+  if (item.topRank >= 1 && item.topRank <= 10) places.push(`Top 10 (#${item.topRank})`);
+  if (hasPortugueseAudio(item)) places.push('Dublados PT-BR');
+  else if (playable) places.push('Legendados / Outros');
+  if (playable) places.push('Recomendados');
+  places.push(item.type === 'series' ? 'Aba Séries & Séries em Destaque' : 'Aba Filmes');
+  if (item.genres.includes('Ação') || item.genres.includes('Aventura')) places.push('Ação e Aventura');
+  if (item.genres.includes('Terror') || item.genres.includes('Suspense')) places.push('Terror e Suspense');
+  if (item.genres.includes('Comédia') || item.genres.includes('Romance')) places.push('Comédia e Romance');
+  if (item.genres.includes('Animação')) places.push('Animação');
+  if (!playable) places.push('Catálogo de Referência (sem vídeo)');
+  return places;
+}
+
+const ADMIN_DRAFT_KEY = 'loritos_films_admin_draft_v1';
+
+interface SavedAdminDraft {
+  draft: CatalogItem;
+  castInput: string;
+  editingExistingId: string | null;
+  tab: AdminTab;
+  savedAt: number;
+}
+
+function loadSavedDraft(): SavedAdminDraft | null {
+  try {
+    const raw = localStorage.getItem(ADMIN_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedAdminDraft;
+    if (!parsed || !parsed.draft || typeof parsed.draft !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function persistDraft(payload: SavedAdminDraft): void {
+  try {
+    localStorage.setItem(ADMIN_DRAFT_KEY, JSON.stringify(payload));
+  } catch {
+    // Fallback without large base64 images so text fields are never lost
+    try {
+      const lighter: SavedAdminDraft = {
+        ...payload,
+        draft: {
+          ...payload.draft,
+          posterUrl: payload.draft.posterUrl.startsWith('data:') ? '' : payload.draft.posterUrl,
+          backdropUrl: payload.draft.backdropUrl.startsWith('data:') ? '' : payload.draft.backdropUrl,
+        },
+      };
+      localStorage.setItem(ADMIN_DRAFT_KEY, JSON.stringify(lighter));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+function clearSavedDraft(): void {
+  try {
+    localStorage.removeItem(ADMIN_DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function isDraftMeaningful(draft: CatalogItem, castInput: string, editingId: string | null): boolean {
+  return Boolean(
+    editingId ||
+      draft.title.trim() ||
+      draft.synopsis.trim() ||
+      draft.posterUrl.trim() ||
+      draft.backdropUrl.trim() ||
+      draft.streamUrl.trim() ||
+      castInput.trim()
+  );
+}
 
 function createEmptyDraft(uid: string): CatalogItem {
   return {
@@ -83,7 +229,7 @@ function createEmptyDraft(uid: string): CatalogItem {
     licenseType: 'Próprio',
     sourceLabel: 'Acervo Próprio Lorito\'s Film\'s',
     streamUrl: '',
-    streamType: 'none',
+    streamType: 'mp4',
     featured: false,
     topRank: 0,
     active: true,
@@ -114,20 +260,77 @@ export function AdminPanel({
   onClearInitialEdit,
   onRefreshCatalog,
 }: AdminPanelProps) {
-  const { user, isAdmin, loginWithGoogle } = useAuth();
-  const [tab, setTab] = useState<AdminTab>('catalog');
+  const {
+    user,
+    isAdmin,
+    loginWithGoogle,
+    loginAdminWithPassword,
+    sendAdminPasswordReset,
+    setOrUpdateAdminPassword,
+  } = useAuth();
+  const [savedDraftInit] = useState<SavedAdminDraft | null>(() => loadSavedDraft());
+  const [tab, setTab] = useState<AdminTab>(() => savedDraftInit?.tab || 'catalog');
+  const [catalogShelf, setCatalogShelf] = useState<CatalogShelfId>('all');
   const [filterText, setFilterText] = useState('');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState<boolean>(() =>
+    Boolean(
+      savedDraftInit &&
+        isDraftMeaningful(
+          savedDraftInit.draft,
+          savedDraftInit.castInput || '',
+          savedDraftInit.editingExistingId
+        )
+    )
+  );
+
+  // Admin password-only login & password management state
+  const [adminPasswordInput, setAdminPasswordInput] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [adminAuthMsg, setAdminAuthMsg] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+    code?: string;
+  } | null>(null);
+  const [adminAuthBusy, setAdminAuthBusy] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pendingPasswordSetup, setPendingPasswordSetup] = useState(false);
 
   // Title editor state
-  const [draft, setDraft] = useState<CatalogItem>(() => createEmptyDraft(user?.uid || 'admin'));
-  const [castInput, setCastInput] = useState('');
-  const [editingExistingId, setEditingExistingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<CatalogItem>(
+    () => savedDraftInit?.draft || createEmptyDraft(user?.uid || 'admin')
+  );
+  const [castInput, setCastInput] = useState(() => savedDraftInit?.castInput || '');
+  const [editingExistingId, setEditingExistingId] = useState<string | null>(
+    () => savedDraftInit?.editingExistingId || null
+  );
 
   // Episodes manager state
   const seriesList = useMemo(() => catalog.filter((c) => c.type === 'series'), [catalog]);
+  const galleryImages = useMemo<GalleryImageOption[]>(() => {
+    const seen = new Set<string>();
+    const out: GalleryImageOption[] = [];
+    for (const item of catalog) {
+      if (item.posterUrl && isValidImageUrl(item.posterUrl)) {
+        if (!seen.has(item.posterUrl)) {
+          seen.add(item.posterUrl);
+          out.push({ url: item.posterUrl, label: `${item.title} (Capa)` });
+        }
+      }
+      if (item.backdropUrl && isValidImageUrl(item.backdropUrl)) {
+        if (!seen.has(item.backdropUrl)) {
+          seen.add(item.backdropUrl);
+          out.push({ url: item.backdropUrl, label: `${item.title} (Banner)` });
+        }
+      }
+    }
+    return out;
+  }, [catalog]);
   const [selectedSeriesId, setSelectedSeriesId] = useState<string>('');
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [epDraft, setEpDraft] = useState<Episode>(() => createEmptyEpisode(''));
@@ -149,6 +352,30 @@ export function AdminPanel({
       onClearInitialEdit();
     }
   }, [initialEditItem, onClearInitialEdit]);
+
+  useEffect(() => {
+    if (pendingPasswordSetup && user && isAdmin) {
+      setPendingPasswordSetup(false);
+      setTab('sync');
+      window.setTimeout(() => {
+        document.getElementById('admin-password-setup-form')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
+      }, 150);
+    }
+  }, [pendingPasswordSetup, user, isAdmin]);
+
+  useEffect(() => {
+    if (!isDraftMeaningful(draft, castInput, editingExistingId)) return;
+    persistDraft({
+      draft,
+      castInput,
+      editingExistingId,
+      tab,
+      savedAt: Date.now(),
+    });
+  }, [draft, castInput, editingExistingId, tab]);
 
   useEffect(() => {
     if (!selectedSeriesId && seriesList.length > 0) {
@@ -180,41 +407,180 @@ export function AdminPanel({
     window.setTimeout(() => setNotice((curr) => (curr?.text === text ? null : curr)), 6000);
   };
 
-  if (!user) {
-    return (
-      <div className="max-w-xl mx-auto px-4 pt-28 pb-24 text-center">
-        <div className="bg-[#111114] border border-zinc-800 rounded-2xl p-8">
-          <Lock className="w-10 h-10 text-[#d4af37] mx-auto mb-3" />
-          <h1 className="font-display text-3xl font-extrabold uppercase text-white mb-2">
-            Painel Administrativo Protegido
-          </h1>
-          <p className="text-sm text-zinc-400 mb-6">
-            Faça login com a conta Google autorizada para gerenciar filmes, séries, temporadas,
-            episódios e fontes oficiais de reprodução.
-          </p>
-          <button
-            onClick={() => void loginWithGoogle()}
-            className="px-6 py-3 rounded-lg bg-[#e11d2e] hover:bg-[#be1222] text-white text-sm font-bold uppercase tracking-wider cursor-pointer"
-          >
-            Entrar com Google
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const handleAdminPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminAuthMsg(null);
+    setAdminAuthBusy(true);
+    try {
+      const res = await loginAdminWithPassword(adminPasswordInput);
+      if (!res.ok) {
+        setAdminAuthMsg({ type: 'err', text: res.error || 'Senha incorreta.', code: res.code });
+      } else {
+        setAdminPasswordInput('');
+      }
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  };
 
-  if (!isAdmin) {
+  const handleSendPasswordReset = async () => {
+    setAdminAuthMsg(null);
+    setAdminAuthBusy(true);
+    try {
+      const res = await sendAdminPasswordReset();
+      if (res.ok) {
+        setAdminAuthMsg({
+          type: 'ok',
+          text: 'Link para definir ou redefinir sua senha enviado para o e-mail do administrador.',
+        });
+      } else {
+        setAdminAuthMsg({
+          type: 'err',
+          text: res.error || 'Não foi possível enviar o link.',
+          code: res.code,
+        });
+      }
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  };
+
+  const handleSaveNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwMsg(null);
+    if (newPassword.length < 8) {
+      setPwMsg({ type: 'err', text: 'A senha precisa ter pelo menos 8 caracteres.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwMsg({ type: 'err', text: 'As senhas não coincidem.' });
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await setOrUpdateAdminPassword(newPassword);
+      if (res.ok) {
+        setNewPassword('');
+        setConfirmNewPassword('');
+        setPwMsg({ type: 'ok', text: 'Senha do administrador salva com sucesso.' });
+      } else {
+        setPwMsg({ type: 'err', text: res.error || 'Não foi possível salvar a senha.' });
+      }
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  if (!user || !isAdmin) {
     return (
-      <div className="max-w-xl mx-auto px-4 pt-28 pb-24 text-center">
-        <div className="bg-[#111114] border border-[#e11d2e]/40 rounded-2xl p-8">
-          <ShieldCheck className="w-10 h-10 text-[#e11d2e] mx-auto mb-3" />
-          <h1 className="font-display text-3xl font-extrabold uppercase text-white mb-2">
-            Acesso Restrito
+      <div className="max-w-md mx-auto px-4 pt-28 pb-24">
+        <div className="bg-[#111114] border border-zinc-800 rounded-2xl p-7 sm:p-8 shadow-2xl">
+          <div className="w-12 h-12 rounded-full bg-[#d4af37]/15 border border-[#d4af37]/40 flex items-center justify-center mx-auto mb-4">
+            <Lock className="w-6 h-6 text-[#d4af37]" />
+          </div>
+          <h1 className="font-display text-3xl font-extrabold uppercase text-white text-center mb-1.5">
+            Painel Administrativo
           </h1>
-          <p className="text-sm text-zinc-400">
-            Sua conta (<span className="text-zinc-200">{user.email}</span>) não possui permissão de
-            administrador para alterar o catálogo do Lorito&apos;s Film&apos;s.
+          <p className="text-sm text-zinc-400 text-center mb-6">
+            Digite a senha de administrador para entrar.
           </p>
+
+          <form onSubmit={(e) => void handleAdminPasswordSubmit(e)} className="space-y-4">
+            <div>
+              <label htmlFor="admin-password" className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
+                Senha
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-password"
+                  type={showAdminPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  value={adminPasswordInput}
+                  onChange={(e) => setAdminPasswordInput(e.target.value)}
+                  placeholder="Digite sua senha"
+                  className="w-full px-4 py-3 pr-11 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-white placeholder-zinc-500 focus:border-[#d4af37] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAdminPassword((s) => !s)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+                  aria-label={showAdminPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                >
+                  {showAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {adminAuthMsg && (
+              <div
+                className={`px-3.5 py-2.5 rounded-lg border text-xs leading-relaxed ${
+                  adminAuthMsg.type === 'ok'
+                    ? 'bg-[#d4af37]/10 border-[#d4af37]/40 text-[#f3dc8c]'
+                    : 'bg-[#e11d2e]/10 border-[#e11d2e]/40 text-red-200'
+                }`}
+              >
+                <p>{adminAuthMsg.text}</p>
+                {adminAuthMsg.code === 'auth/operation-not-allowed' && (
+                  <div className="mt-3 pt-2.5 border-t border-red-400/25 flex flex-col gap-2">
+                    <a
+                      href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-white font-semibold transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Ativar E-mail/Senha no Firebase Console
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void loginWithGoogle()}
+                      className="px-3 py-2 rounded-md bg-transparent hover:bg-white/5 border border-red-300/30 text-red-100 font-semibold transition-colors cursor-pointer"
+                    >
+                      Entrar com Google enquanto isso
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={adminAuthBusy}
+              className="w-full px-6 py-3 rounded-lg bg-[#e11d2e] hover:bg-[#be1222] text-white text-sm font-bold uppercase tracking-wider cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              {adminAuthBusy ? 'Verificando...' : 'Entrar'}
+            </button>
+          </form>
+
+          <div className="mt-4 flex flex-col items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleSendPasswordReset()}
+              disabled={adminAuthBusy}
+              className="text-xs text-zinc-400 hover:text-[#d4af37] transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Definir ou redefinir senha por e-mail
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAdminAuthMsg(null);
+                setPendingPasswordSetup(true);
+                void loginWithGoogle();
+              }}
+              disabled={adminAuthBusy}
+              className="text-[11px] text-zinc-500 hover:text-zinc-200 underline underline-offset-4 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Primeiro acesso? Criar minha senha agora
+            </button>
+          </div>
+
+          {user && !isAdmin && (
+            <p className="mt-4 pt-4 border-t border-zinc-800/80 text-[11px] text-zinc-500 text-center">
+              Sessão atual ({user.email}) não possui acesso administrativo.
+            </p>
+          )}
         </div>
       </div>
     );
@@ -229,6 +595,7 @@ export function AdminPanel({
   };
 
   const filteredCatalog = catalog.filter((item) => {
+    if (!matchesShelf(item, catalogShelf)) return false;
     const q = filterText.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -239,18 +606,53 @@ export function AdminPanel({
     );
   });
 
-  const handleStartNew = () => {
-    setDraft(createEmptyDraft(user.uid));
+  const handleStartNew = (shelfPreset?: CatalogShelfId) => {
+    clearSavedDraft();
+    setDraftRestored(false);
+    const next = createEmptyDraft(user.uid);
+    if (shelfPreset === 'hero') {
+      next.featured = true;
+    } else if (shelfPreset === 'top10') {
+      next.topRank = 1;
+    } else if (shelfPreset === 'dubbed') {
+      next.language = 'Português (Dublado)';
+    } else if (shelfPreset === 'subtitled') {
+      next.language = 'Inglês';
+    } else if (shelfPreset === 'series') {
+      next.type = 'series';
+      next.durationLabel = '1 Temporada';
+    } else if (shelfPreset === 'movies') {
+      next.type = 'movie';
+    } else if (shelfPreset === 'action') {
+      next.genres = ['Ação'];
+    } else if (shelfPreset === 'horror') {
+      next.genres = ['Terror'];
+    } else if (shelfPreset === 'comedy') {
+      next.genres = ['Comédia'];
+    } else if (shelfPreset === 'animation') {
+      next.genres = ['Animação'];
+    } else if (shelfPreset === 'inactive') {
+      next.active = false;
+    }
+    setDraft(next);
     setCastInput('');
     setEditingExistingId(null);
     setTab('editor');
   };
 
-  const handleEditItem = (item: CatalogItem) => {
+  const handleEditItem = (item: CatalogItem, focusVideoLink = false) => {
+    setDraftRestored(false);
     setDraft({ ...item });
     setCastInput((item.cast || []).join(', '));
     setEditingExistingId(item.id);
     setTab('editor');
+    if (focusVideoLink) {
+      window.setTimeout(() => {
+        const el = document.getElementById('video-link-field');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el?.focus();
+      }, 120);
+    }
   };
 
   const handleSaveTitle = async (e: React.FormEvent) => {
@@ -267,10 +669,30 @@ export function AdminPanel({
       showNotice('err', 'Selecione ao menos um gênero.');
       return;
     }
-    if (draft.streamType !== 'none' && !draft.streamUrl.trim().startsWith('https://')) {
-      showNotice('err', 'A URL de reprodução autorizada deve começar com https://');
+    const fallbackAudio = (draft.audioTracks || []).find(
+      (t) => typeof t.streamUrl === 'string' && t.streamUrl.trim().startsWith('https://')
+    );
+    const rawStreamInput = draft.streamUrl.trim() || fallbackAudio?.streamUrl.trim() || '';
+    const normalized = normalizeStreamInput(rawStreamInput, draft.streamType);
+    if (normalized.streamUrl && !normalized.streamUrl.startsWith('https://')) {
+      showNotice('err', 'Cole um link https:// (.mp4, .m3u8) ou um link/código embed do YouTube.');
       return;
     }
+    if (!isValidImageUrl(draft.posterUrl) || !isValidImageUrl(draft.backdropUrl)) {
+      showNotice(
+        'err',
+        'As imagens de capa e banner devem ser enviadas pelo botão, começar com https:// ou /assets/.'
+      );
+      return;
+    }
+
+    const resolvedStreamType: StreamType = normalized.streamType;
+    const resolvedLicenseType: LicenseType =
+      resolvedStreamType === 'none'
+        ? 'Apenas Metadados'
+        : draft.licenseType === 'Apenas Metadados'
+          ? 'Próprio'
+          : draft.licenseType;
 
     setBusy(true);
     try {
@@ -287,13 +709,16 @@ export function AdminPanel({
           ...draft,
           id,
           cast: parsedCast,
-          streamUrl: draft.streamType === 'none' ? '' : draft.streamUrl.trim(),
-          licenseType: draft.streamType === 'none' ? 'Apenas Metadados' : draft.licenseType,
+          streamType: resolvedStreamType,
+          streamUrl: resolvedStreamType === 'none' ? '' : normalized.streamUrl,
+          licenseType: resolvedLicenseType,
         },
         user.uid,
         existsInDb
       );
       await onRefreshCatalog();
+      clearSavedDraft();
+      setDraftRestored(false);
       showNotice('ok', `Título "${draft.title}" salvo no Firestore com sucesso.`);
       setEditingExistingId(null);
       setDraft(createEmptyDraft(user.uid));
@@ -346,8 +771,16 @@ export function AdminPanel({
       showNotice('err', 'Informe o título do episódio.');
       return;
     }
-    if (epDraft.streamType !== 'none' && !epDraft.streamUrl.trim().startsWith('https://')) {
-      showNotice('err', 'A URL autorizada do episódio deve começar com https://');
+    const epNorm = normalizeStreamInput(epDraft.streamUrl, epDraft.streamType);
+    if (epNorm.streamUrl && !epNorm.streamUrl.startsWith('https://')) {
+      showNotice('err', 'Cole um link https:// (.mp4, .m3u8) ou um link/código embed do YouTube.');
+      return;
+    }
+    if (!isValidImageUrl(epDraft.thumbnailUrl)) {
+      showNotice(
+        'err',
+        'A capa do episódio deve ser enviada pelo botão, começar com https:// ou /assets/.'
+      );
       return;
     }
 
@@ -368,7 +801,8 @@ export function AdminPanel({
           ...epDraft,
           id: epId,
           mediaId: series.id,
-          streamUrl: epDraft.streamType === 'none' ? '' : epDraft.streamUrl.trim(),
+          streamType: epNorm.streamType,
+          streamUrl: epNorm.streamType === 'none' ? '' : epNorm.streamUrl,
         },
         epExists
       );
@@ -519,7 +953,7 @@ export function AdminPanel({
           </h1>
         </div>
         <button
-          onClick={handleStartNew}
+          onClick={() => handleStartNew(catalogShelf)}
           className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#e11d2e] hover:bg-[#be1222] text-white text-xs sm:text-sm font-bold uppercase tracking-wider cursor-pointer self-start md:self-auto"
         >
           <Plus className="w-4 h-4" />
@@ -560,7 +994,7 @@ export function AdminPanel({
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+      <div className="flex flex-wrap items-center gap-2">
         {(
           [
             { id: 'catalog', label: 'Catálogo', icon: Film },
@@ -588,6 +1022,69 @@ export function AdminPanel({
       {/* TAB 1: CATALOG TABLE */}
       {tab === 'catalog' && (
         <div className="bg-[#111114] border border-zinc-800 rounded-2xl overflow-hidden">
+          {/* Separate catalog shelves matching the site */}
+          <div className="p-4 border-b border-zinc-800 space-y-3 bg-zinc-950/50">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#d4af37]">
+                  Catálogos Separados
+                </span>
+                <select
+                  aria-label="Escolher catálogo"
+                  value={catalogShelf}
+                  onChange={(e) => setCatalogShelf(e.target.value as CatalogShelfId)}
+                  className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-semibold text-white focus:border-[#d4af37] focus:outline-none cursor-pointer"
+                >
+                  {CATALOG_SHELVES.map((shelf) => {
+                    const count = catalog.filter((item) => matchesShelf(item, shelf.id)).length;
+                    return (
+                      <option key={shelf.id} value={shelf.id}>
+                        {shelf.label} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              {catalogShelf !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => handleStartNew(catalogShelf)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d4af37] hover:bg-[#e5c158] text-black text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Subir em &ldquo;{CATALOG_SHELVES.find((s) => s.id === catalogShelf)?.label}&rdquo;
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {CATALOG_SHELVES.map((shelf) => {
+                const count = catalog.filter((item) => matchesShelf(item, shelf.id)).length;
+                const active = catalogShelf === shelf.id;
+                return (
+                  <button
+                    key={shelf.id}
+                    type="button"
+                    onClick={() => setCatalogShelf(shelf.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#e11d2e] text-white'
+                        : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-zinc-600'
+                    }`}
+                  >
+                    <span>{shelf.label}</span>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded tabular-nums ${
+                        active ? 'bg-black/30 text-white' : 'bg-zinc-800 text-zinc-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="p-4 border-b border-zinc-800 flex items-center gap-3">
             <Search className="w-4 h-4 text-zinc-400" />
             <input
@@ -599,7 +1096,92 @@ export function AdminPanel({
             />
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile cards: no horizontal scroll needed to see Editar */}
+          <div className="md:hidden divide-y divide-zinc-800/80">
+            {filteredCatalog.map((item) => {
+              const inDb = firestoreIds.has(item.id);
+              const playable = isPlayable(item);
+              return (
+                <div key={item.id} className="p-4 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-12 h-16 rounded overflow-hidden bg-zinc-900 shrink-0">
+                      <MediaImage
+                        src={item.posterUrl}
+                        alt={item.title}
+                        fallbackTitle={item.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-white truncate">{item.title}</p>
+                      <p className="text-xs text-zinc-400 tabular-nums mt-0.5">
+                        {item.type === 'series' ? 'Série' : 'Filme'} · {item.year} ·{' '}
+                        <span className={item.active ? 'text-emerald-400 font-semibold' : 'text-[#e11d2e] font-semibold'}>
+                          {item.active ? 'Ativo' : 'Desativado'}
+                        </span>
+                      </p>
+                      <p className={`text-[11px] mt-0.5 ${playable ? 'text-[#d4af37]' : 'text-amber-300 font-semibold'}`}>
+                        {playable
+                          ? `${item.streamType.toUpperCase()} · ${item.licenseType}`
+                          : item.type === 'series'
+                            ? 'Série (links nos episódios)'
+                            : 'Sem link (Indisponível)'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={() => handleEditItem(item, !playable && item.type === 'movie')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#d4af37] text-black text-xs font-bold uppercase cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      {!playable && item.type === 'movie' ? 'Adicionar Link' : 'Editar'}
+                    </button>
+                    {item.type === 'series' && (
+                      <button
+                        onClick={() => {
+                          setSelectedSeriesId(item.id);
+                          setTab('episodes');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-800 text-zinc-200 text-xs font-semibold cursor-pointer"
+                      >
+                        <Tv className="w-3.5 h-3.5" />
+                        Episódios
+                      </button>
+                    )}
+                    <button
+                      onClick={() => void handleToggleActive(item)}
+                      disabled={busy}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-800 text-zinc-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {item.active ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {item.active ? 'Desativar' : 'Ativar'}
+                    </button>
+                    {confirmDeleteId === item.id ? (
+                      <button
+                        onClick={() => void handleDeleteTitle(item)}
+                        disabled={busy}
+                        className="px-3 py-2 rounded-lg bg-[#e11d2e] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Confirmar Exclusão
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-800 text-zinc-300 hover:bg-[#e11d2e] hover:text-white text-xs font-semibold cursor-pointer"
+                        title={inDb ? 'Excluir do Firestore' : 'Desativar do catálogo'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-950/60">
@@ -648,6 +1230,14 @@ export function AdminPanel({
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => handleEditItem(item, !playable && item.type === 'movie')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d4af37] hover:bg-[#e5c14d] text-black text-xs font-bold cursor-pointer"
+                            title={!playable && item.type === 'movie' ? 'Adicionar Link' : 'Editar'}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            {!playable && item.type === 'movie' ? 'Adicionar Link' : 'Editar'}
+                          </button>
                           {item.type === 'series' && (
                             <button
                               onClick={() => {
@@ -667,13 +1257,6 @@ export function AdminPanel({
                             title={item.active ? 'Desativar' : 'Ativar'}
                           >
                             {item.active ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
-                          <button
-                            onClick={() => handleEditItem(item)}
-                            className="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[#d4af37] cursor-pointer"
-                            title="Editar"
-                          >
-                            <Edit3 className="w-4 h-4" />
                           </button>
                           {confirmDeleteId === item.id ? (
                             <button
@@ -709,20 +1292,33 @@ export function AdminPanel({
           onSubmit={(e) => void handleSaveTitle(e)}
           className="bg-[#111114] border border-zinc-800 rounded-2xl p-5 sm:p-8 space-y-5"
         >
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-4 gap-3 flex-wrap">
             <h2 className="text-xl font-bold text-white">
               {editingExistingId ? `Editando: ${draft.title}` : 'Cadastrar Novo Filme ou Série'}
             </h2>
-            {editingExistingId && (
+            {(editingExistingId || draftRestored) && (
               <button
                 type="button"
-                onClick={handleStartNew}
+                onClick={() => handleStartNew()}
                 className="text-xs font-semibold text-zinc-400 hover:text-white cursor-pointer"
               >
                 Limpar formulário
               </button>
             )}
           </div>
+
+          {draftRestored && (
+            <div className="px-4 py-2.5 rounded-lg bg-[#d4af37]/10 border border-[#d4af37]/40 text-xs text-[#f3dc8c] flex items-center justify-between gap-3">
+              <span>Rascunho recuperado automaticamente para você não perder o que estava fazendo.</span>
+              <button
+                type="button"
+                onClick={() => setDraftRestored(false)}
+                className="text-[11px] font-bold underline shrink-0 cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <label className="block space-y-1">
@@ -880,28 +1476,46 @@ export function AdminPanel({
           </label>
 
           {/* Artwork & Credits */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-zinc-300">URL da Capa (HTTPS ou /assets/)</span>
-              <input
-                maxLength={FIELD_LIMITS.url}
+          <div className="space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#d4af37]">
+              Capas e Imagens do Título
+            </h3>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <CoverImageField
+                label="Capa do Filme / Série"
+                hint="Aparece nos cartões, listas e Top 10"
+                aspect="poster"
                 value={draft.posterUrl}
-                onChange={(e) => setDraft({ ...draft, posterUrl: e.target.value })}
-                placeholder="https://..."
-                className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-white focus:border-[#e11d2e] focus:outline-none"
+                onChange={(posterUrl) => setDraft({ ...draft, posterUrl })}
+                folderKey={editingExistingId || draft.id || draft.title || 'novo'}
+                galleryImages={galleryImages}
+                copyLabel={draft.backdropUrl ? 'Usar banner na capa' : undefined}
+                onCopy={
+                  draft.backdropUrl
+                    ? () => setDraft({ ...draft, posterUrl: draft.backdropUrl })
+                    : undefined
+                }
               />
-            </label>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-zinc-300">URL do Banner / Fundo (16:9)</span>
-              <input
-                maxLength={FIELD_LIMITS.url}
+              <CoverImageField
+                label="Banner / Fundo"
+                hint="Aparece no destaque principal e na tela do filme"
+                aspect="landscape"
                 value={draft.backdropUrl}
-                onChange={(e) => setDraft({ ...draft, backdropUrl: e.target.value })}
-                placeholder="https://..."
-                className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-white focus:border-[#e11d2e] focus:outline-none"
+                onChange={(backdropUrl) => setDraft({ ...draft, backdropUrl })}
+                folderKey={editingExistingId || draft.id || draft.title || 'novo'}
+                galleryImages={galleryImages}
+                copyLabel={draft.posterUrl ? 'Usar capa no banner' : undefined}
+                onCopy={
+                  draft.posterUrl
+                    ? () => setDraft({ ...draft, backdropUrl: draft.posterUrl })
+                    : undefined
+                }
               />
-            </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
             <label className="block space-y-1">
               <span className="text-xs font-semibold text-zinc-300">Direção</span>
@@ -962,6 +1576,7 @@ export function AdminPanel({
                   <option value="none">Nenhum (Apenas Metadados)</option>
                   <option value="mp4">MP4 Direto Autorizado (HTTPS)</option>
                   <option value="hls">HLS Adaptativo .m3u8 (HTTPS)</option>
+                  <option value="youtube">YouTube (Embed Oficial)</option>
                 </select>
               </label>
 
@@ -976,22 +1591,58 @@ export function AdminPanel({
               </label>
             </div>
 
-            {draft.streamType !== 'none' && (
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-zinc-300">
-                  URL Autorizada de Reprodução (HTTPS obrigatório)
-                </span>
-                <input
-                  type="url"
-                  required
-                  maxLength={FIELD_LIMITS.streamUrl}
-                  value={draft.streamUrl}
-                  onChange={(e) => setDraft({ ...draft, streamUrl: e.target.value })}
-                  placeholder="https://servidor-autorizado.com/video.mp4"
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-900 border border-zinc-800 text-sm font-mono text-white focus:border-[#d4af37] focus:outline-none"
-                />
-              </label>
-            )}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#f3dc8c]">
+                Link do Vídeo do Filme (MP4, .m3u8, link do YouTube ou código &lt;iframe&gt;)
+              </span>
+              <input
+                id="video-link-field"
+                type="text"
+                maxLength={FIELD_LIMITS.streamUrl}
+                value={draft.streamUrl}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const norm = normalizeStreamInput(val, draft.streamType);
+                  setDraft((prev) => ({
+                    ...prev,
+                    streamUrl: norm.youtubeId ? norm.streamUrl : val,
+                    streamType: norm.youtubeId
+                      ? 'youtube'
+                      : val.trim().startsWith('https://')
+                        ? norm.streamType
+                        : prev.streamType,
+                    licenseType:
+                      (norm.youtubeId || val.trim().startsWith('https://')) &&
+                      prev.licenseType === 'Apenas Metadados'
+                        ? 'Próprio'
+                        : prev.licenseType,
+                  }));
+                }}
+                placeholder="https://..., link do YouTube ou cole o código <iframe> completo"
+                className="w-full px-3.5 py-3 rounded-lg bg-zinc-900 border border-[#d4af37]/50 text-sm font-mono text-white placeholder-zinc-500 focus:border-[#d4af37] focus:outline-none"
+              />
+              {extractYouTubeVideoId(draft.streamUrl) ? (
+                <p className="text-[11px] text-emerald-400 font-medium">
+                  Vídeo do YouTube reconhecido ({extractYouTubeVideoId(draft.streamUrl)}) — ao
+                  salvar, ficará disponível para assistir!
+                </p>
+              ) : draft.streamUrl.trim().startsWith('https://') ? (
+                <p className="text-[11px] text-emerald-400 font-medium">
+                  Link válido — ao salvar, este título ficará disponível para assistir.
+                </p>
+              ) : draft.streamUrl.trim().length > 0 ? (
+                <p className="text-[11px] text-red-300 font-medium">
+                  Cole um link <strong>https://</strong> (.mp4/.m3u8), link do YouTube ou o código{' '}
+                  <strong>&lt;iframe&gt;</strong>.
+                </p>
+              ) : (
+                <p className="text-[11px] text-amber-300">
+                  Cole um link direto <strong>https://</strong> (.mp4 ou .m3u8), link do{' '}
+                  <strong>YouTube</strong> ou código <strong>&lt;iframe&gt;</strong> para liberar o
+                  play. Sem link, o título fica como <strong>Indisponível</strong>.
+                </p>
+              )}
+            </label>
 
             {/* Multi-Audio / Dubbed Versions */}
             <div className="pt-3 border-t border-zinc-800/80 space-y-2.5">
@@ -1173,6 +1824,30 @@ export function AdminPanel({
             </label>
           </div>
 
+          {/* Live destination preview */}
+          <div className="p-4 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-2.5">
+            <span className="block text-xs font-bold uppercase tracking-wider text-[#d4af37]">
+              Onde este título vai aparecer no site
+            </span>
+            {draft.active ? (
+              <div className="flex flex-wrap gap-2">
+                {getDraftDestinations(draft).map((dest) => (
+                  <span
+                    key={dest}
+                    className="px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-700 text-xs font-medium text-zinc-200"
+                  >
+                    {dest}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-red-300">
+                Este título está <strong>desativado</strong> e ficará visível apenas na aba{' '}
+                <strong>Inativos</strong> do painel.
+              </p>
+            )}
+          </div>
+
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
@@ -1328,32 +2003,53 @@ export function AdminPanel({
                 >
                   <option value="mp4">MP4 (HTTPS)</option>
                   <option value="hls">HLS (HTTPS)</option>
+                  <option value="youtube">YouTube (Embed Oficial)</option>
                   <option value="none">Sem fonte</option>
                 </select>
               </label>
             </div>
+            <CoverImageField
+              label="Capa / Miniatura do Episódio"
+              aspect="landscape"
+              value={epDraft.thumbnailUrl}
+              onChange={(thumbnailUrl) => setEpDraft({ ...epDraft, thumbnailUrl })}
+              folderKey={selectedSeriesId || 'episodio'}
+              galleryImages={galleryImages}
+              copyLabel="Usar capa da série"
+              onCopy={() => {
+                const parent = seriesList.find((s) => s.id === selectedSeriesId);
+                if (parent) {
+                  setEpDraft({
+                    ...epDraft,
+                    thumbnailUrl: parent.backdropUrl || parent.posterUrl || '',
+                  });
+                }
+              }}
+            />
             <label className="block space-y-1">
-              <span className="text-xs text-zinc-400">URL Thumbnail</span>
+              <span className="text-xs text-zinc-400">
+                Link do Episódio (HTTPS, YouTube ou código &lt;iframe&gt;)
+              </span>
               <input
-                value={epDraft.thumbnailUrl}
-                onChange={(e) => setEpDraft({ ...epDraft, thumbnailUrl: e.target.value })}
-                placeholder="https://..."
-                className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-white"
+                type="text"
+                value={epDraft.streamUrl}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const norm = normalizeStreamInput(val, epDraft.streamType);
+                  setEpDraft((prev) => ({
+                    ...prev,
+                    streamUrl: norm.youtubeId ? norm.streamUrl : val,
+                    streamType: norm.youtubeId
+                      ? 'youtube'
+                      : val.trim().startsWith('https://')
+                        ? norm.streamType
+                        : prev.streamType,
+                  }));
+                }}
+                placeholder="https://..., link do YouTube ou <iframe>"
+                className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
               />
             </label>
-            {epDraft.streamType !== 'none' && (
-              <label className="block space-y-1">
-                <span className="text-xs text-zinc-400">URL Autorizada do Episódio (HTTPS)</span>
-                <input
-                  required
-                  type="url"
-                  value={epDraft.streamUrl}
-                  onChange={(e) => setEpDraft({ ...epDraft, streamUrl: e.target.value })}
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
-                />
-              </label>
-            )}
             <button
               type="submit"
               disabled={busy || !selectedSeriesId}
@@ -1475,38 +2171,101 @@ export function AdminPanel({
 
       {/* TAB 5: SYNC & PRESERVATION */}
       {tab === 'sync' && (
-        <div className="bg-[#111114] border border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-4 max-w-2xl">
-          <h2 className="text-xl font-bold text-white">Sincronização Segura com Firestore</h2>
-          <p className="text-sm text-zinc-300 leading-relaxed">
-            Grave no banco de dados Firestore os títulos oficiais de Domínio Público e Creative
-            Commons que ainda não estão cadastrados — incluindo a série{' '}
-            <strong className="text-white">Caminandes (Temporada 1 · 3 episódios)</strong>.
-          </p>
-          <p className="text-xs text-zinc-400">
-            Todos os títulos, edições, capas e episódios que você já cadastrou ou alterou no
-            Firestore são <strong className="text-[#d4af37]">100% preservados</strong> e nunca são
-            sobrescritos.
-          </p>
-          <div className="flex items-center gap-3 pt-2">
-            <button
-              onClick={() => void handleSyncSeed()}
-              disabled={busy}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-[#e11d2e] hover:bg-[#be1222] text-white text-sm font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
-              {busy ? 'Sincronizando...' : 'Sincronizar Catálogo Oficial'}
-            </button>
-            <button
-              onClick={() => void onRefreshCatalog()}
-              disabled={busy}
-              className="px-5 py-3 rounded-lg border border-zinc-700 text-zinc-200 hover:bg-zinc-800 text-sm font-semibold cursor-pointer"
-            >
-              Recarregar Dados
-            </button>
+        <div className="space-y-6 max-w-2xl">
+          <div className="bg-[#111114] border border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-4">
+            <h2 className="text-xl font-bold text-white">Sincronização Segura com Firestore</h2>
+            <p className="text-sm text-zinc-300 leading-relaxed">
+              Grave no banco de dados Firestore os títulos oficiais de Domínio Público e Creative
+              Commons que ainda não estão cadastrados — incluindo a série{' '}
+              <strong className="text-white">Caminandes (Temporada 1 · 3 episódios)</strong>.
+            </p>
+            <p className="text-xs text-zinc-400">
+              Todos os títulos, edições, capas e episódios que você já cadastrou ou alterou no
+              Firestore são <strong className="text-[#d4af37]">100% preservados</strong> e nunca são
+              sobrescritos.
+            </p>
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                onClick={() => void handleSyncSeed()}
+                disabled={busy}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-[#e11d2e] hover:bg-[#be1222] text-white text-sm font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
+                {busy ? 'Sincronizando...' : 'Sincronizar Catálogo Oficial'}
+              </button>
+              <button
+                onClick={() => void onRefreshCatalog()}
+                disabled={busy}
+                className="px-5 py-3 rounded-lg border border-zinc-700 text-zinc-200 hover:bg-zinc-800 text-sm font-semibold cursor-pointer"
+              >
+                Recarregar Dados
+              </button>
+            </div>
+            <p className="text-xs font-mono text-zinc-500 pt-2 tabular-nums">
+              Sincronizados no Firestore: {firestoreIds.size} de {catalog.length} títulos.
+            </p>
           </div>
-          <p className="text-xs font-mono text-zinc-500 pt-2 tabular-nums">
-            Sincronizados no Firestore: {firestoreIds.size} de {catalog.length} títulos.
-          </p>
+
+          <form
+            id="admin-password-setup-form"
+            onSubmit={(e) => void handleSaveNewPassword(e)}
+            className="bg-[#111114] border border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <KeyRound className="w-5 h-5 text-[#d4af37]" />
+              <h2 className="text-xl font-bold text-white">Senha do Administrador</h2>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Defina ou altere a senha usada para acessar o painel administrativo (mínimo de 8
+              caracteres).
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  Nova senha
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Mínimo 8 caracteres"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-white focus:border-[#d4af37] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  Confirmar nova senha
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Repita a senha"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-white focus:border-[#d4af37] focus:outline-none"
+                />
+              </div>
+            </div>
+            {pwMsg && (
+              <p
+                className={`text-xs px-3 py-2 rounded-lg border ${
+                  pwMsg.type === 'ok'
+                    ? 'bg-[#d4af37]/10 border-[#d4af37]/40 text-[#f3dc8c]'
+                    : 'bg-[#e11d2e]/10 border-[#e11d2e]/40 text-red-200'
+                }`}
+              >
+                {pwMsg.text}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={pwBusy}
+              className="px-5 py-2.5 rounded-lg bg-[#d4af37] hover:bg-[#e5c14d] text-black text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+            >
+              {pwBusy ? 'Salvando...' : 'Salvar Senha'}
+            </button>
+          </form>
         </div>
       )}
     </div>

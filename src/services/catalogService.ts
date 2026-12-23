@@ -44,6 +44,23 @@ function cleanUrl(val: string | undefined, maxLen: number): string {
   return '';
 }
 
+function cleanImageUrl(val: string | undefined): string {
+  const trimmed = (val || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= FIELD_LIMITS.url && (trimmed.startsWith('https://') || trimmed.startsWith('/assets/'))) {
+    return trimmed;
+  }
+  if (
+    trimmed.length <= FIELD_LIMITS.imageUrl &&
+    (trimmed.startsWith('data:image/jpeg;base64,') ||
+      trimmed.startsWith('data:image/png;base64,') ||
+      trimmed.startsWith('data:image/webp;base64,'))
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
 function cleanSubtitles(list?: CatalogItem['subtitles']): Array<{ lang: string; label: string; url: string }> {
   if (!Array.isArray(list)) return [];
   return list
@@ -113,8 +130,8 @@ function prepareCatalogPayload(
     language: (item.language || 'Português').trim().slice(0, FIELD_LIMITS.language),
     durationLabel: (item.durationLabel || 'N/A').trim().slice(0, FIELD_LIMITS.durationLabel),
     durationSeconds: Math.min(86400, Math.max(0, Math.round(Number(item.durationSeconds) || 0))),
-    posterUrl: cleanUrl(item.posterUrl, FIELD_LIMITS.url),
-    backdropUrl: cleanUrl(item.backdropUrl, FIELD_LIMITS.url),
+    posterUrl: cleanImageUrl(item.posterUrl),
+    backdropUrl: cleanImageUrl(item.backdropUrl),
     director: (item.director || '').trim().slice(0, FIELD_LIMITS.director),
     cast,
     licenseType: item.licenseType,
@@ -154,7 +171,7 @@ function prepareEpisodePayload(ep: Episode, mediaId: string, isCreate: boolean):
     synopsis: (ep.synopsis || '').trim().slice(0, FIELD_LIMITS.episodeSynopsis),
     durationLabel: (ep.durationLabel || 'N/A').trim().slice(0, FIELD_LIMITS.durationLabel),
     durationSeconds: Math.min(86400, Math.max(0, Math.round(Number(ep.durationSeconds) || 0))),
-    thumbnailUrl: cleanUrl(ep.thumbnailUrl, FIELD_LIMITS.url),
+    thumbnailUrl: cleanImageUrl(ep.thumbnailUrl),
     streamUrl: safeStreamUrl,
     streamType: ep.streamType,
     subtitles: cleanSubtitles(ep.subtitles),
@@ -434,7 +451,7 @@ export async function toggleWatchlistItem(
         mediaId: item.id,
         userId: uid,
         title: item.title.slice(0, FIELD_LIMITS.title),
-        posterUrl: cleanUrl(item.posterUrl, FIELD_LIMITS.url),
+        posterUrl: cleanImageUrl(item.posterUrl),
         type: item.type,
         addedAt: serverTimestamp(),
       });
@@ -504,7 +521,7 @@ export async function savePlaybackProgress(
   const path = `users/${uid}/progress/${progressId}`;
   const commonFields: Record<string, unknown> = {
     title: entry.title.slice(0, FIELD_LIMITS.title),
-    backdropUrl: cleanUrl(entry.backdropUrl, FIELD_LIMITS.url),
+    backdropUrl: cleanImageUrl(entry.backdropUrl),
     positionSeconds: safePosition,
     durationSeconds: safeDuration,
     updatedAt: serverTimestamp(),

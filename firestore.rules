@@ -50,13 +50,29 @@ service cloud.firestore {
       );
     }
 
+    function isValidImageUrl(val) {
+      return val is string && (
+        isValidUrlOrEmpty(val, 1000) ||
+        (val.size() > 24 && val.size() <= 150000 && (
+          val[0:23] == 'data:image/jpeg;base64,' ||
+          val[0:22] == 'data:image/png;base64,' ||
+          val[0:23] == 'data:image/webp;base64,'
+        ))
+      );
+    }
+
     function isValidStreamTypeAndUrl(data) {
       return (data.streamType == 'none' && data.streamUrl is string && data.streamUrl.size() == 0) ||
              ((data.streamType == 'mp4' || data.streamType == 'hls') &&
               data.streamUrl is string &&
               data.streamUrl.size() >= 8 &&
               data.streamUrl.size() <= 1500 &&
-              data.streamUrl.matches('^https://.*'));
+              data.streamUrl.matches('^https://.*')) ||
+             (data.streamType == 'youtube' &&
+              data.streamUrl is string &&
+              data.streamUrl.size() >= 20 &&
+              data.streamUrl.size() <= 1500 &&
+              data.streamUrl.matches('^https://(www\\.)?youtube(-nocookie)?\\.com/embed/[a-zA-Z0-9_\\-]{11}(\\?.*)?$'));
     }
 
     // --- Entity Validation Blueprints ---
@@ -87,8 +103,8 @@ service cloud.firestore {
       data.language is string && data.language.size() >= 1 && data.language.size() <= 40 &&
       data.durationLabel is string && data.durationLabel.size() >= 1 && data.durationLabel.size() <= 30 &&
       data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
-      isValidUrlOrEmpty(data.posterUrl, 1000) &&
-      isValidUrlOrEmpty(data.backdropUrl, 1000) &&
+      isValidImageUrl(data.posterUrl) &&
+      isValidImageUrl(data.backdropUrl) &&
       isValidOptionalString(data, 'director', 120) &&
       (!( 'cast' in data ) || (data.cast is list && data.cast.size() <= 15 && (data.cast.size() == 0 || (data.cast[0] is string && data.cast[0].size() <= 80)))) &&
       (!( 'subtitles' in data ) || (data.subtitles is list && data.subtitles.size() <= 12 && (data.subtitles.size() == 0 || (data.subtitles[0] is map && data.subtitles[0].lang is string && data.subtitles[0].label is string && data.subtitles[0].url is string && data.subtitles[0].url.size() <= 1500)))) &&
@@ -123,7 +139,7 @@ service cloud.firestore {
       data.synopsis is string && data.synopsis.size() <= 1500 &&
       data.durationLabel is string && data.durationLabel.size() >= 1 && data.durationLabel.size() <= 30 &&
       data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
-      isValidUrlOrEmpty(data.thumbnailUrl, 1000) &&
+      isValidImageUrl(data.thumbnailUrl) &&
       (!( 'subtitles' in data ) || (data.subtitles is list && data.subtitles.size() <= 12 && (data.subtitles.size() == 0 || (data.subtitles[0] is map && data.subtitles[0].lang is string && data.subtitles[0].label is string && data.subtitles[0].url is string && data.subtitles[0].url.size() <= 1500)))) &&
       (!( 'audioTracks' in data ) || (data.audioTracks is list && data.audioTracks.size() <= 10 && (data.audioTracks.size() == 0 || (data.audioTracks[0] is map && data.audioTracks[0].lang is string && data.audioTracks[0].label is string && data.audioTracks[0].streamUrl is string && data.audioTracks[0].streamUrl.size() <= 1500)))) &&
       isValidStreamTypeAndUrl(data) &&
@@ -148,7 +164,7 @@ service cloud.firestore {
       isValidId(data.mediaId) &&
       isValidId(data.userId) &&
       data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
-      isValidUrlOrEmpty(data.posterUrl, 1000) &&
+      isValidImageUrl(data.posterUrl) &&
       (data.type == 'movie' || data.type == 'series') &&
       data.addedAt is timestamp;
     }
@@ -171,7 +187,7 @@ service cloud.firestore {
       (!( 'episodeNumber' in data ) || (data.episodeNumber is number && data.episodeNumber >= 0 && data.episodeNumber <= 500)) &&
       isValidOptionalString(data, 'episodeTitle', 140) &&
       data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
-      isValidUrlOrEmpty(data.backdropUrl, 1000) &&
+      isValidImageUrl(data.backdropUrl) &&
       data.positionSeconds is number && data.positionSeconds >= 0 && data.positionSeconds <= 86400 &&
       data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
       data.updatedAt is timestamp;
