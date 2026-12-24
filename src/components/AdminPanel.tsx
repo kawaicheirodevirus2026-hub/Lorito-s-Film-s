@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Tv,
 } from 'lucide-react';
@@ -57,6 +58,13 @@ import {
   type StreamType,
 } from '../types/media';
 import { MediaImage } from './MediaImage';
+import {
+  validateSubtitleUrl,
+  validateVideoStreamUrl,
+  type StreamValidationResult,
+  type SubtitleValidationResult,
+} from '../utils/streamValidator';
+import { SmartImporter } from './SmartImporter';
 
 interface AdminPanelProps {
   catalog: CatalogItem[];
@@ -66,7 +74,7 @@ interface AdminPanelProps {
   onRefreshCatalog: () => Promise<void>;
 }
 
-type AdminTab = 'catalog' | 'editor' | 'episodes' | 'import' | 'sync';
+type AdminTab = 'catalog' | 'smart-import' | 'editor' | 'episodes' | 'import' | 'sync';
 
 type CatalogShelfId =
   | 'all'
@@ -161,7 +169,7 @@ function loadSavedDraft(): SavedAdminDraft | null {
     const parsed = JSON.parse(raw) as SavedAdminDraft;
     if (!parsed || !parsed.draft || typeof parsed.draft !== 'object') return null;
     const rawType = String(parsed.draft.streamType);
-    if (rawType !== 'mp4' && rawType !== 'hls' && rawType !== 'none') {
+    if (rawType !== 'mp4' && rawType !== 'hls' && rawType !== 'youtube' && rawType !== 'none') {
       parsed.draft.streamType = 'mp4';
     }
     return parsed;
@@ -279,6 +287,11 @@ export function AdminPanel({
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [streamCheck, setStreamCheck] = useState<{ url: string; result: StreamValidationResult } | null>(null);
+  const [streamCheckBusy, setStreamCheckBusy] = useState(false);
+  const [epStreamCheck, setEpStreamCheck] = useState<{ url: string; result: StreamValidationResult } | null>(null);
+  const [epStreamCheckBusy, setEpStreamCheckBusy] = useState(false);
+  const [subChecks, setSubChecks] = useState<Record<number, { busy: boolean; url: string; result?: SubtitleValidationResult }>>({});
   const [draftRestored, setDraftRestored] = useState<boolean>(() =>
     Boolean(
       savedDraftInit &&
@@ -646,9 +659,13 @@ export function AdminPanel({
 
   const handleEditItem = (item: CatalogItem, focusVideoLink = false) => {
     setDraftRestored(false);
+    setStreamCheck(null);
+    setSubChecks({});
     const rawType = String(item.streamType);
     const safeType: StreamType =
-      rawType === 'mp4' || rawType === 'hls' || rawType === 'none' ? rawType : 'mp4';
+      rawType === 'mp4' || rawType === 'hls' || rawType === 'youtube' || rawType === 'none'
+        ? rawType
+        : 'mp4';
     setDraft({ ...item, streamType: safeType });
     setCastInput((item.cast || []).join(', '));
     setEditingExistingId(item.id);
@@ -659,6 +676,64 @@ export function AdminPanel({
         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         el?.focus();
       }, 120);
+    }
+  };
+
+  const handleValidateStream = async () => {
+    const targetUrl = draft.streamUrl.trim();
+    setStreamCheckBusy(true);
+    try {
+      const result = await validateVideoStreamUrl(targetUrl, draft.streamType);
+      setStreamCheck({ url: targetUrl, result });
+      if (result.detectedType === 'hls' || result.detectedType === 'mp4') {
+        setDraft((prev) => ({
+          ...prev,
+          streamType: result.detectedType,
+          licenseType:
+            result.status !== 'error' && prev.licenseType === 'Apenas Metadados'
+              ? 'Próprio'
+              : prev.licenseType,
+        }));
+      }
+    } finally {
+      setStreamCheckBusy(false);
+    }
+  };
+
+  const handleValidateEpisodeStream = async () => {
+    const targetUrl = epDraft.streamUrl.trim();
+    setEpStreamCheckBusy(true);
+    try {
+      const result = await validateVideoStreamUrl(targetUrl, epDraft.streamType);
+      setEpStreamCheck({ url: targetUrl, result });
+      if (result.detectedType === 'hls' || result.detectedType === 'mp4') {
+        setEpDraft((prev) => ({ ...prev, streamType: result.detectedType }));
+      }
+    } finally {
+      setEpStreamCheckBusy(false);
+    }
+  };
+
+  const handleValidateSubtitleRow = async (idx: number, rawUrl: string) => {
+    const targetUrl = rawUrl.trim();
+    setSubChecks((prev) => ({ ...prev, [idx]: { busy: true, url: targetUrl } }));
+    try {
+      const result = await validateSubtitleUrl(targetUrl);
+      setSubChecks((prev) => ({ ...prev, [idx]: { busy: false, url: targetUrl, result } }));
+    } catch {
+      setSubChecks((prev) => ({
+        ...prev,
+        [idx]: {
+          busy: false,
+          url: targetUrl,
+          result: {
+            status: 'error',
+            format: null,
+            corsIssue: false,
+            message: 'Falha ao verificar a legenda.',
+          },
+        },
+      }));
     }
   };
 
@@ -690,6 +765,15 @@ export function AdminPanel({
     }
     if (normalized.streamUrl && !normalized.streamUrl.startsWith('https://')) {
       showNotice('err', 'Cole um link direto https:// (.mp4 ou .m3u8).');
+      return;
+    }
+    if (
+      normalized.streamUrl &&
+      streamCheck &&
+      streamCheck.url === draft.streamUrl.trim() &&
+      streamCheck.result.status === 'error'
+    ) {
+      showNotice('err', `Corrija o link de vídeo antes de salvar: ${streamCheck.result.message}`);
       return;
     }
     if (!isValidImageUrl(draft.posterUrl) || !isValidImageUrl(draft.backdropUrl)) {
@@ -795,6 +879,15 @@ export function AdminPanel({
     }
     if (epNorm.streamUrl && !epNorm.streamUrl.startsWith('https://')) {
       showNotice('err', 'Cole um link direto https:// (.mp4 ou .m3u8).');
+      return;
+    }
+    if (
+      epNorm.streamUrl &&
+      epStreamCheck &&
+      epStreamCheck.url === epDraft.streamUrl.trim() &&
+      epStreamCheck.result.status === 'error'
+    ) {
+      showNotice('err', `Corrija o link do episódio antes de salvar: ${epStreamCheck.result.message}`);
       return;
     }
     if (!isValidImageUrl(epDraft.thumbnailUrl)) {
@@ -1019,6 +1112,7 @@ export function AdminPanel({
         {(
           [
             { id: 'catalog', label: 'Catálogo', icon: Film },
+            { id: 'smart-import', label: 'Importador Inteligente', icon: Sparkles },
             { id: 'editor', label: editingExistingId ? 'Editar Título' : 'Novo Título', icon: Plus },
             { id: 'episodes', label: 'Temporadas & Episódios', icon: Layers },
             { id: 'import', label: 'Importar APIs Oficiais', icon: Globe },
@@ -1039,6 +1133,27 @@ export function AdminPanel({
           </button>
         ))}
       </div>
+
+      {/* TAB: SMART IMPORTER */}
+      {tab === 'smart-import' && (
+        <SmartImporter
+          userId={user.uid}
+          catalog={catalog}
+          firestoreIds={firestoreIds}
+          galleryImages={galleryImages}
+          onRefreshCatalog={onRefreshCatalog}
+          onNotice={showNotice}
+          onOpenInEditor={(draftItem) => {
+            setDraftRestored(false);
+            setStreamCheck(null);
+            setSubChecks({});
+            setDraft(draftItem);
+            setCastInput('');
+            setEditingExistingId(null);
+            setTab('editor');
+          }}
+        />
+      )}
 
       {/* TAB 1: CATALOG TABLE */}
       {tab === 'catalog' && (
@@ -1597,6 +1712,7 @@ export function AdminPanel({
                   <option value="none">Nenhum (Apenas Metadados)</option>
                   <option value="mp4">MP4 Direto Autorizado (HTTPS)</option>
                   <option value="hls">HLS Adaptativo .m3u8 (HTTPS)</option>
+                  <option value="youtube">YouTube (Incorporação Oficial)</option>
                 </select>
               </label>
 
@@ -1611,37 +1727,78 @@ export function AdminPanel({
               </label>
             </div>
 
-            <label className="block space-y-1.5">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#f3dc8c]">
+            <div className="space-y-1.5">
+              <label htmlFor="video-link-field" className="block text-xs font-bold uppercase tracking-wider text-[#f3dc8c]">
                 Link do Vídeo do Filme (MP4 ou HLS .m3u8 direto em HTTPS)
-              </span>
-              <input
-                id="video-link-field"
-                type="text"
-                maxLength={FIELD_LIMITS.streamUrl}
-                value={draft.streamUrl}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const norm = normalizeStreamInput(val, draft.streamType);
-                  setDraft((prev) => ({
-                    ...prev,
-                    streamUrl: val,
-                    streamType:
-                      val.trim().startsWith('https://') && !isUnsupportedEmbedUrl(val)
-                        ? norm.streamType
-                        : prev.streamType,
-                    licenseType:
-                      val.trim().startsWith('https://') &&
-                      !isUnsupportedEmbedUrl(val) &&
-                      prev.licenseType === 'Apenas Metadados'
-                        ? 'Próprio'
-                        : prev.licenseType,
-                  }));
-                }}
-                placeholder="https://seu-servidor.com/video.mp4 ou .m3u8"
-                className="w-full px-3.5 py-3 rounded-lg bg-zinc-900 border border-[#d4af37]/50 text-sm font-mono text-white placeholder-zinc-500 focus:border-[#d4af37] focus:outline-none"
-              />
-              {isUnsupportedEmbedUrl(draft.streamUrl) ? (
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="video-link-field"
+                  type="text"
+                  maxLength={FIELD_LIMITS.streamUrl}
+                  value={draft.streamUrl}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const norm = normalizeStreamInput(val, draft.streamType);
+                    setStreamCheck(null);
+                    setDraft((prev) => ({
+                      ...prev,
+                      streamUrl: val,
+                      streamType:
+                        val.trim().startsWith('https://') && !isUnsupportedEmbedUrl(val)
+                          ? norm.streamType
+                          : prev.streamType,
+                      licenseType:
+                        val.trim().startsWith('https://') &&
+                        !isUnsupportedEmbedUrl(val) &&
+                        prev.licenseType === 'Apenas Metadados'
+                          ? 'Próprio'
+                          : prev.licenseType,
+                    }));
+                  }}
+                  placeholder="https://seu-servidor.com/video.mp4 ou .m3u8"
+                  className="flex-1 px-3.5 py-3 rounded-lg bg-zinc-900 border border-[#d4af37]/50 text-sm font-mono text-white placeholder-zinc-500 focus:border-[#d4af37] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleValidateStream()}
+                  disabled={streamCheckBusy || !draft.streamUrl.trim()}
+                  className="px-4 py-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-[#d4af37]/40 text-xs font-bold uppercase tracking-wider text-[#f3dc8c] whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  {streamCheckBusy ? 'Validando...' : 'Validar e Detectar Faixas'}
+                </button>
+              </div>
+              {streamCheck && streamCheck.url === draft.streamUrl.trim() ? (
+                <div
+                  className={`rounded-lg border px-3 py-2.5 text-[11px] space-y-1.5 ${
+                    streamCheck.result.status === 'valid'
+                      ? 'bg-emerald-950/30 border-emerald-700/50 text-emerald-300'
+                      : streamCheck.result.status === 'warning'
+                        ? 'bg-amber-950/30 border-amber-700/50 text-amber-200'
+                        : 'bg-red-950/30 border-red-700/50 text-red-200'
+                  }`}
+                >
+                  <p className="font-semibold">{streamCheck.result.message}</p>
+                  {streamCheck.result.resolutions.length > 0 && (
+                    <p>
+                      <strong>Qualidades:</strong>{' '}
+                      {streamCheck.result.resolutions.map((r) => r.label).join(', ')}
+                    </p>
+                  )}
+                  {streamCheck.result.audioTracks.length > 0 && (
+                    <p>
+                      <strong>Áudios detectados:</strong>{' '}
+                      {streamCheck.result.audioTracks.map((a) => `${a.label} (${a.lang})`).join(', ')}
+                    </p>
+                  )}
+                  {streamCheck.result.subtitleTracks.length > 0 && (
+                    <p>
+                      <strong>Legendas detectadas:</strong>{' '}
+                      {streamCheck.result.subtitleTracks.map((s) => `${s.label} (${s.lang})`).join(', ')}
+                    </p>
+                  )}
+                </div>
+              ) : isUnsupportedEmbedUrl(draft.streamUrl) ? (
                 <p className="text-[11px] text-amber-300 font-medium">
                   Este link é de um embed de terceiros não suportado. Substitua por um link direto{' '}
                   <strong>https://</strong> (.mp4 ou .m3u8) ou limpe o campo para manter apenas os
@@ -1649,8 +1806,8 @@ export function AdminPanel({
                 </p>
               ) : draft.streamUrl.trim().startsWith('https://') ? (
                 <p className="text-[11px] text-emerald-400 font-medium">
-                  Link válido — ao salvar, este título ficará disponível para assistir no player
-                  próprio.
+                  Link HTTPS informado — clique em <strong>Validar e Detectar Faixas</strong> para
+                  testar acesso, CORS e idiomas antes de salvar.
                 </p>
               ) : draft.streamUrl.trim().length > 0 ? (
                 <p className="text-[11px] text-red-300 font-medium">
@@ -1662,7 +1819,7 @@ export function AdminPanel({
                   no player próprio. Sem link, o título fica como <strong>Indisponível</strong>.
                 </p>
               )}
-            </label>
+            </div>
 
             {/* Multi-Audio / Dubbed Versions */}
             <div className="pt-3 border-t border-zinc-800/80 space-y-2.5">
@@ -1711,18 +1868,39 @@ export function AdminPanel({
                       setDraft({ ...draft, audioTracks: next });
                     }}
                     placeholder="Português (Dublado)"
-                    className="sm:col-span-3 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs text-white"
+                    className="sm:col-span-2 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs text-white"
                   />
+                  <select
+                    value={track.streamType}
+                    onChange={(e) => {
+                      const next = [...(draft.audioTracks || [])];
+                      next[idx] = {
+                        ...track,
+                        streamType: e.target.value === 'hls' ? 'hls' : 'mp4',
+                      };
+                      setDraft({ ...draft, audioTracks: next });
+                    }}
+                    aria-label="Tipo de stream da dublagem"
+                    className="sm:col-span-2 px-2 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs text-white"
+                  >
+                    <option value="mp4">MP4</option>
+                    <option value="hls">HLS</option>
+                  </select>
                   <input
                     type="url"
                     value={track.streamUrl}
                     onChange={(e) => {
+                      const val = e.target.value;
                       const next = [...(draft.audioTracks || [])];
-                      next[idx] = { ...track, streamUrl: e.target.value };
+                      next[idx] = {
+                        ...track,
+                        streamUrl: val,
+                        streamType: val.toLowerCase().includes('.m3u8') ? 'hls' : track.streamType,
+                      };
                       setDraft({ ...draft, audioTracks: next });
                     }}
-                    placeholder="https://.../dublado-pt.mp4"
-                    className="sm:col-span-5 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs font-mono text-white"
+                    placeholder="https://.../dublado-pt.mp4 ou .m3u8"
+                    className="sm:col-span-4 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs font-mono text-white"
                   />
                   <button
                     type="button"
@@ -1740,11 +1918,11 @@ export function AdminPanel({
               ))}
             </div>
 
-            {/* WebVTT Subtitles */}
+            {/* WebVTT & SRT Subtitles */}
             <div className="pt-3 border-t border-zinc-800/80 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-zinc-300">
-                  Legendas WebVTT (.vtt) (opcional)
+                  Legendas WebVTT (.vtt) ou SRT (.srt) (opcional)
                 </span>
                 <button
                   type="button"
@@ -1762,52 +1940,80 @@ export function AdminPanel({
                   + Adicionar legenda
                 </button>
               </div>
-              {(draft.subtitles || []).map((sub, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                  <input
-                    value={sub.lang}
-                    onChange={(e) => {
-                      const next = [...(draft.subtitles || [])];
-                      next[idx] = { ...sub, lang: e.target.value };
-                      setDraft({ ...draft, subtitles: next });
-                    }}
-                    placeholder="pt-BR"
-                    className="sm:col-span-2 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs text-white"
-                  />
-                  <input
-                    value={sub.label}
-                    onChange={(e) => {
-                      const next = [...(draft.subtitles || [])];
-                      next[idx] = { ...sub, label: e.target.value };
-                      setDraft({ ...draft, subtitles: next });
-                    }}
-                    placeholder="Português (Brasil)"
-                    className="sm:col-span-3 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs text-white"
-                  />
-                  <input
-                    value={sub.url}
-                    onChange={(e) => {
-                      const next = [...(draft.subtitles || [])];
-                      next[idx] = { ...sub, url: e.target.value };
-                      setDraft({ ...draft, subtitles: next });
-                    }}
-                    placeholder="https://.../legenda.vtt ou /assets/subtitles/..."
-                    className="sm:col-span-5 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs font-mono text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        subtitles: (prev.subtitles || []).filter((_, i) => i !== idx),
-                      }))
-                    }
-                    className="sm:col-span-2 px-2 py-2 rounded bg-zinc-800 hover:bg-[#e11d2e] text-xs font-semibold text-zinc-200 cursor-pointer"
-                  >
-                    Remover
-                  </button>
-                </div>
-              ))}
+              {(draft.subtitles || []).map((sub, idx) => {
+                const check = subChecks[idx];
+                const checkMatches = check && check.url === sub.url.trim();
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        value={sub.lang}
+                        onChange={(e) => {
+                          const next = [...(draft.subtitles || [])];
+                          next[idx] = { ...sub, lang: e.target.value };
+                          setDraft({ ...draft, subtitles: next });
+                        }}
+                        placeholder="pt-BR"
+                        className="sm:col-span-2 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs text-white"
+                      />
+                      <input
+                        value={sub.label}
+                        onChange={(e) => {
+                          const next = [...(draft.subtitles || [])];
+                          next[idx] = { ...sub, label: e.target.value };
+                          setDraft({ ...draft, subtitles: next });
+                        }}
+                        placeholder="Português (Brasil)"
+                        className="sm:col-span-2 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs text-white"
+                      />
+                      <input
+                        value={sub.url}
+                        onChange={(e) => {
+                          const next = [...(draft.subtitles || [])];
+                          next[idx] = { ...sub, url: e.target.value };
+                          setDraft({ ...draft, subtitles: next });
+                        }}
+                        placeholder="https://.../legenda.vtt ou .srt"
+                        className="sm:col-span-5 px-2.5 py-2 rounded bg-zinc-900 border border-zinc-800 text-xs font-mono text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleValidateSubtitleRow(idx, sub.url)}
+                        disabled={check?.busy || !sub.url.trim()}
+                        className="sm:col-span-1 px-2 py-2 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] font-semibold text-[#f3dc8c] cursor-pointer disabled:opacity-50"
+                      >
+                        {check?.busy ? '...' : 'Testar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSubChecks({});
+                          setDraft((prev) => ({
+                            ...prev,
+                            subtitles: (prev.subtitles || []).filter((_, i) => i !== idx),
+                          }));
+                        }}
+                        className="sm:col-span-2 px-2 py-2 rounded bg-zinc-800 hover:bg-[#e11d2e] text-xs font-semibold text-zinc-200 cursor-pointer"
+                      >
+                        Remover
+                      </button>
+                    </div>
+                    {checkMatches && check.result && (
+                      <p
+                        className={`text-[11px] ${
+                          check.result.status === 'valid'
+                            ? 'text-emerald-400'
+                            : check.result.status === 'warning'
+                              ? 'text-amber-300'
+                              : 'text-red-300'
+                        }`}
+                      >
+                        {check.result.message}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -1936,7 +2142,10 @@ export function AdminPanel({
                       onClick={() => {
                         const rawType = String(ep.streamType);
                         const safeType: StreamType =
-                          rawType === 'mp4' || rawType === 'hls' || rawType === 'none'
+                          rawType === 'mp4' ||
+                          rawType === 'hls' ||
+                          rawType === 'youtube' ||
+                          rawType === 'none'
                             ? rawType
                             : 'mp4';
                         setEpDraft({ ...ep, streamType: safeType });
@@ -2050,34 +2259,69 @@ export function AdminPanel({
                 }
               }}
             />
-            <label className="block space-y-1">
-              <span className="text-xs text-zinc-400">
+            <div className="space-y-1.5">
+              <span className="block text-xs text-zinc-400">
                 Link do Episódio (MP4 ou HLS .m3u8 direto em HTTPS)
               </span>
-              <input
-                type="text"
-                value={epDraft.streamUrl}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const norm = normalizeStreamInput(val, epDraft.streamType);
-                  setEpDraft((prev) => ({
-                    ...prev,
-                    streamUrl: val,
-                    streamType:
-                      val.trim().startsWith('https://') && !isUnsupportedEmbedUrl(val)
-                        ? norm.streamType
-                        : prev.streamType,
-                  }));
-                }}
-                placeholder="https://seu-servidor.com/episodio.mp4 ou .m3u8"
-                className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
-              />
-              {isUnsupportedEmbedUrl(epDraft.streamUrl) && (
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={epDraft.streamUrl}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const norm = normalizeStreamInput(val, epDraft.streamType);
+                    setEpStreamCheck(null);
+                    setEpDraft((prev) => ({
+                      ...prev,
+                      streamUrl: val,
+                      streamType:
+                        val.trim().startsWith('https://') && !isUnsupportedEmbedUrl(val)
+                          ? norm.streamType
+                          : prev.streamType,
+                    }));
+                  }}
+                  placeholder="https://seu-servidor.com/episodio.mp4 ou .m3u8"
+                  className="flex-1 px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleValidateEpisodeStream()}
+                  disabled={epStreamCheckBusy || !epDraft.streamUrl.trim()}
+                  className="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-[#d4af37]/40 text-xs font-bold text-[#f3dc8c] whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  {epStreamCheckBusy ? 'Validando...' : 'Validar'}
+                </button>
+              </div>
+              {epStreamCheck && epStreamCheck.url === epDraft.streamUrl.trim() ? (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-[11px] space-y-1 ${
+                    epStreamCheck.result.status === 'valid'
+                      ? 'bg-emerald-950/30 border-emerald-700/50 text-emerald-300'
+                      : epStreamCheck.result.status === 'warning'
+                        ? 'bg-amber-950/30 border-amber-700/50 text-amber-200'
+                        : 'bg-red-950/30 border-red-700/50 text-red-200'
+                  }`}
+                >
+                  <p className="font-semibold">{epStreamCheck.result.message}</p>
+                  {epStreamCheck.result.resolutions.length > 0 && (
+                    <p>
+                      <strong>Qualidades:</strong>{' '}
+                      {epStreamCheck.result.resolutions.map((r) => r.label).join(', ')}
+                    </p>
+                  )}
+                  {epStreamCheck.result.audioTracks.length > 0 && (
+                    <p>
+                      <strong>Áudios:</strong>{' '}
+                      {epStreamCheck.result.audioTracks.map((a) => `${a.label} (${a.lang})`).join(', ')}
+                    </p>
+                  )}
+                </div>
+              ) : isUnsupportedEmbedUrl(epDraft.streamUrl) ? (
                 <p className="text-[11px] text-amber-300 font-medium">
                   Embed de terceiros não suportado. Use um link direto HTTPS (.mp4 ou .m3u8).
                 </p>
-              )}
-            </label>
+              ) : null}
+            </div>
             <button
               type="submit"
               disabled={busy || !selectedSeriesId}

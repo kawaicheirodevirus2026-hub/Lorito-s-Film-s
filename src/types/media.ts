@@ -1,6 +1,15 @@
 export type MediaType = 'movie' | 'series';
 export type OriginType = 'Nacional' | 'Internacional';
-export type StreamType = 'mp4' | 'hls' | 'none';
+export type StreamType = 'mp4' | 'hls' | 'youtube' | 'none';
+export type VideoPlatform =
+  | 'youtube'
+  | 'vimeo'
+  | 'dailymotion'
+  | 'archive'
+  | 'hls'
+  | 'mp4'
+  | 'gdrive'
+  | 'unknown';
 export type LicenseType =
   | 'Domínio Público'
   | 'Creative Commons'
@@ -85,49 +94,195 @@ export function sanitizeId(raw: string): string {
   return cleaned || `item-${Date.now()}`;
 }
 
-const UNSUPPORTED_EMBED_HOSTS = new Set([
-  'youtube.com',
-  'm.youtube.com',
-  'youtu.be',
-  'youtube-nocookie.com',
-]);
+const YOUTUBE_ID_PATTERN = /^[a-zA-Z0-9_-]{11}$/;
+const VIMEO_ID_PATTERN = /^\d{6,12}$/;
+const DAILYMOTION_ID_PATTERN = /^[a-zA-Z0-9]{5,12}$/;
 
 /**
- * Identifies legacy or unsupported third-party embed references (such as YouTube URLs or raw
- * <iframe> snippets) without mutating stored catalog records.
+ * Extracts only the src attribute if the user pasted a full official <iframe> snippet.
  */
-export function isUnsupportedEmbedUrl(raw: string | undefined): boolean {
-  if (!raw) return false;
-  const candidate = raw.trim();
-  if (!candidate) return false;
-  if (/<iframe\b/i.test(candidate)) return true;
+export function extractIframeSrc(raw: string | undefined): string {
+  const candidate = (raw || '').trim();
+  if (!candidate) return '';
+  const match = candidate.match(/<iframe[^>]*\bsrc=["']([^"']+)["']/i);
+  return match ? match[1].trim() : candidate;
+}
+
+/**
+ * Safely extracts an 11-character YouTube video ID from a URL or official <iframe> snippet.
+ */
+export function extractYouTubeVideoId(raw: string | undefined): string | null {
+  const candidate = extractIframeSrc(raw);
+  if (!candidate) return null;
   try {
     const parsed = new URL(candidate);
     const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
-    return UNSUPPORTED_EMBED_HOSTS.has(host);
+    let id = '';
+    if (host === 'youtu.be') {
+      id = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+    } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      if (parsed.pathname === '/watch') {
+        id = parsed.searchParams.get('v') || '';
+      } else if (
+        parsed.pathname.startsWith('/embed/') ||
+        parsed.pathname.startsWith('/shorts/') ||
+        parsed.pathname.startsWith('/live/')
+      ) {
+        id = parsed.pathname.split('/')[2] || '';
+      }
+    }
+    return YOUTUBE_ID_PATTERN.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildYouTubeEmbedUrl(videoId: string): string {
+  return `https://www.youtube-nocookie.com/embed/${videoId}`;
+}
+
+export function extractVimeoVideoId(raw: string | undefined): string | null {
+  const candidate = extractIframeSrc(raw);
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'vimeo.com') {
+      const seg = parsed.pathname.split('/').filter(Boolean);
+      const id = seg[seg.length - 1] || '';
+      return VIMEO_ID_PATTERN.test(id) ? id : null;
+    }
+    if (host === 'player.vimeo.com' && parsed.pathname.startsWith('/video/')) {
+      const id = parsed.pathname.split('/')[2] || '';
+      return VIMEO_ID_PATTERN.test(id) ? id : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractDailymotionVideoId(raw: string | undefined): string | null {
+  const candidate = extractIframeSrc(raw);
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'dai.ly') {
+      const id = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+      return DAILYMOTION_ID_PATTERN.test(id) ? id : null;
+    }
+    if (host === 'dailymotion.com' || host === 'geo.dailymotion.com') {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const idx = parts.indexOf('video');
+      const id = idx >= 0 ? parts[idx + 1] || '' : '';
+      return DAILYMOTION_ID_PATTERN.test(id) ? id : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractArchiveIdentifier(raw: string | undefined): string | null {
+  const candidate = extractIframeSrc(raw);
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host !== 'archive.org') return null;
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts.length >= 2 && (parts[0] === 'details' || parts[0] === 'embed')) {
+      return parts[1];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isGoogleDriveUrl(raw: string | undefined): boolean {
+  const candidate = extractIframeSrc(raw);
+  if (!candidate) return false;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    return host === 'drive.google.com' || host === 'docs.google.com';
   } catch {
     return false;
   }
 }
 
+/**
+ * Identifies the origin platform from a pasted video link or official <iframe> snippet.
+ */
+export function detectVideoPlatform(raw: string | undefined): VideoPlatform {
+  const candidate = extractIframeSrc(raw);
+  if (!candidate) return 'unknown';
+  if (isGoogleDriveUrl(candidate)) return 'gdrive';
+  if (extractYouTubeVideoId(candidate)) return 'youtube';
+  if (extractVimeoVideoId(candidate)) return 'vimeo';
+  if (extractDailymotionVideoId(candidate)) return 'dailymotion';
+  if (extractArchiveIdentifier(candidate)) return 'archive';
+  const cleanPath = candidate.split('?')[0].split('#')[0].toLowerCase();
+  if (cleanPath.endsWith('.m3u8')) return 'hls';
+  if (cleanPath.endsWith('.mp4') || cleanPath.endsWith('.webm')) return 'mp4';
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.hostname.toLowerCase().replace(/^www\./, '') === 'archive.org' && cleanPath.includes('/download/')) {
+      return 'mp4';
+    }
+  } catch {
+    return 'unknown';
+  }
+  return 'unknown';
+}
+
+/**
+ * Returns true for raw <iframe> HTML or third-party embed URLs that are NOT allowed direct MP4/HLS streams.
+ * Official YouTube embed URLs (youtube-nocookie.com/embed/{id}) are handled via StreamType 'youtube'.
+ */
+export function isUnsupportedEmbedUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const candidate = raw.trim();
+  if (!candidate) return false;
+  if (isGoogleDriveUrl(candidate)) return true;
+  if (/<iframe\b/i.test(candidate)) {
+    return !extractYouTubeVideoId(candidate);
+  }
+  if (extractVimeoVideoId(candidate) || extractDailymotionVideoId(candidate)) return true;
+  return false;
+}
+
 export function normalizeStreamInput(
   raw: string | undefined,
   preferredType: StreamType = 'mp4'
-): { streamUrl: string; streamType: StreamType } {
+): { streamUrl: string; streamType: StreamType; youtubeId: string | null } {
   const trimmed = (raw || '').trim();
   if (!trimmed) {
-    return { streamUrl: '', streamType: 'none' };
+    return { streamUrl: '', streamType: 'none', youtubeId: null };
   }
-  const isHls = preferredType === 'hls' || trimmed.toLowerCase().includes('.m3u8');
+  const ytId = extractYouTubeVideoId(trimmed);
+  if (ytId) {
+    return {
+      streamUrl: buildYouTubeEmbedUrl(ytId),
+      streamType: 'youtube',
+      youtubeId: ytId,
+    };
+  }
+  const clean = extractIframeSrc(trimmed);
+  const isHls = preferredType === 'hls' || clean.toLowerCase().includes('.m3u8');
   return {
-    streamUrl: trimmed,
+    streamUrl: clean,
     streamType: isHls ? 'hls' : 'mp4',
+    youtubeId: null,
   };
 }
 
 export function isPlayable(item: { streamType: StreamType | string; streamUrl: string }): boolean {
   if (!item.streamUrl || typeof item.streamUrl !== 'string') return false;
-  if (isUnsupportedEmbedUrl(item.streamUrl)) return false;
+  if (isGoogleDriveUrl(item.streamUrl)) return false;
+  if (extractYouTubeVideoId(item.streamUrl)) return true;
   return (
     (item.streamType === 'mp4' || item.streamType === 'hls') &&
     item.streamUrl.startsWith('https://')
