@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 160" width="760" height="160" role="img" aria-label="Lorito's Film's">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#111115" />
+      <stop offset="100%" stop-color="#09090b" />
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e11d2e" />
+      <stop offset="100%" stop-color="#d4af37" />
+    </linearGradient>
+    <linearGradient id="iconBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e11d2e" />
+      <stop offset="100%" stop-color="#99101d" />
+    </linearGradient>
+  </defs>
+
+  <!-- Dark cinematic plate -->
+  <rect x="0" y="0" width="760" height="160" rx="28" fill="url(#bgGrad)" />
+  <rect x="2" y="2" width="756" height="156" rx="26" fill="none" stroke="url(#ringGrad)" stroke-opacity="0.4" stroke-width="2" />
+
+  <!-- Film emblem -->
+  <g transform="translate(36, 32)">
+    <rect x="0" y="0" width="96" height="96" rx="22" fill="url(#iconBg)" />
+    <rect x="1.5" y="1.5" width="93" height="93" rx="20.5" fill="none" stroke="#d4af37" stroke-opacity="0.5" stroke-width="2" />
+    <rect x="22" y="24" width="52" height="48" rx="6" fill="none" stroke="#ffffff" stroke-width="4" />
+    <line x1="33" y1="24" x2="33" y2="72" stroke="#ffffff" stroke-width="3" />
+    <line x1="63" y1="24" x2="63" y2="72" stroke="#ffffff" stroke-width="3" />
+    <line x1="22" y1="36" x2="33" y2="36" stroke="#ffffff" stroke-width="3" />
+    <line x1="22" y1="48" x2="33" y2="48" stroke="#ffffff" stroke-width="3" />
+    <line x1="22" y1="60" x2="33" y2="60" stroke="#ffffff" stroke-width="3" />
+    <line x1="63" y1="36" x2="74" y2="36" stroke="#ffffff" stroke-width="3" />
+    <line x1="63" y1="48" x2="74" y2="48" stroke="#ffffff" stroke-width="3" />
+    <line x1="63" y1="60" x2="74" y2="60" stroke="#ffffff" stroke-width="3" />
+    <polygon points="44,39 58,48 44,57" fill="#d4af37" />
+  </g>
+
+  <!-- Brand wordmark -->
+  <text
+    x="162"
+    y="96"
+    font-family="'Barlow Condensed', 'Impact', 'Arial Narrow', 'Helvetica Neue', Arial, sans-serif"
+    font-weight="800"
+    font-size="70"
+    letter-spacing="-0.5"
+  >
+    <tspan fill="#e11d2e">Lorito&#8217;s</tspan>
+    <tspan fill="#ffffff" dx="14">Film&#8217;s</tspan>
+  </text>
+
+  <!-- Subtle crimson-gold accent bar -->
+  <rect x="162" y="114" width="120" height="3" rx="1.5" fill="url(#ringGrad)" />
+</svg>

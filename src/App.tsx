@@ -516,13 +516,15 @@ export default function App() {
       {/* Clean footer */}
       <footer className="border-t border-zinc-900 bg-[#09090b] py-8 pb-24 md:pb-8">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-12 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
-          <div className="flex items-center gap-2">
-            <span className="font-display text-lg font-extrabold tracking-tight">
-              <span className="text-[#e11d2e]">Lorito&apos;s</span>{' '}
-              <span className="text-zinc-200">Film&apos;s</span>
-            </span>
-            <span>·</span>
-            <span>Sua plataforma de filmes e séries online</span>
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/4999071581992586957_95305801.jpg"
+              alt="Lorito's Film's"
+              className="h-10 sm:h-11 w-auto object-contain mix-blend-lighten select-none"
+              draggable={false}
+            />
+            <span className="hidden sm:inline text-zinc-700">·</span>
+            <span className="hidden sm:inline">Sua plataforma de filmes e séries online</span>
           </div>
           <div className="flex flex-wrap items-center justify-center sm:justify-end gap-4">
             <p className="text-center sm:text-right">

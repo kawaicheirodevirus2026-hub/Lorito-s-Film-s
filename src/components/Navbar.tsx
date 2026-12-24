@@ -63,13 +63,15 @@ export function Navbar({ activeTab, onSelectTab, onOpenSearch, watchlistCount }:
           {/* Zone 1: Single-line brand wordmark */}
           <button
             onClick={() => onSelectTab('home')}
-            className="flex items-center whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#e11d2e] rounded"
+            className="flex items-center whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d4af37] rounded"
             aria-label="Lorito's Film's Início"
           >
-            <span className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight leading-none">
-              <span className="text-[#e11d2e]">Lorito&apos;s</span>{' '}
-              <span className="text-white">Film&apos;s</span>
-            </span>
+            <img
+              src="/assets/aistudio/4999071581992586957_95305801.jpg"
+              alt="Lorito's Film's"
+              className="h-9 sm:h-11 w-auto object-contain mix-blend-lighten select-none"
+              draggable={false}
+            />
           </button>
 
           {/* Zone 2: Clean single-line text nav links */}

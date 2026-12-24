@@ -3,7 +3,6 @@ import Hls from 'hls.js';
 import {
   AlertCircle,
   ArrowLeft,
-  Film,
   Languages,
   Maximize,
   Minimize,
@@ -796,30 +795,37 @@ export function VideoPlayer({
   const hasLanguageMenu = hasMultipleAudio || hasAnySubtitles || true;
 
   const brandWordmark = (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap shrink-0">
-      <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#e11d2e]/15 border border-[#e11d2e]/40 flex items-center justify-center shrink-0">
-        <Film className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#e11d2e]" />
-      </span>
-      <span className="font-display text-lg sm:text-xl font-extrabold tracking-tight leading-none">
-        <span className="text-[#e11d2e]">Lorito&apos;s</span>{' '}
-        <span className="text-white">Film&apos;s</span>
-      </span>
+    <span className="inline-flex items-center whitespace-nowrap shrink-0">
+      <img
+        src="/assets/aistudio/4999071581992586957_95305801.jpg"
+        alt="Lorito's Film's"
+        className="h-8 sm:h-9 w-auto object-contain mix-blend-lighten select-none"
+        draggable={false}
+      />
     </span>
+  );
+
+  const brandEmblem = (
+    <img
+      src="/assets/aistudio/4999071581992586958_f1e031b1.jpg"
+      alt="Lorito's Film's"
+      className="w-8 h-8 rounded-full object-cover ring-1 ring-[#d4af37]/50 shrink-0 select-none"
+      draggable={false}
+    />
   );
 
   const renderLoadingScreen = (label: string) => (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#070709]/92 backdrop-blur-sm z-20 pointer-events-none">
       <div className="relative flex items-center justify-center">
-        <div className="w-16 h-16 rounded-full border-2 border-zinc-800 border-t-[#e11d2e] border-r-[#d4af37] animate-spin" />
-        <Film className="w-6 h-6 text-white absolute" />
+        <div className="w-28 h-28 rounded-full border-2 border-zinc-800 border-t-[#d4af37] border-r-[#e11d2e] animate-spin" />
+        <img
+          src="/assets/aistudio/4999071581992586958_f1e031b1.jpg"
+          alt="Lorito's Film's"
+          className="w-24 h-24 rounded-full object-cover absolute select-none"
+          draggable={false}
+        />
       </div>
-      <div className="text-center space-y-1">
-        <p className="font-display text-xl sm:text-2xl font-extrabold tracking-tight leading-none">
-          <span className="text-[#e11d2e]">Lorito&apos;s</span>{' '}
-          <span className="text-white">Film&apos;s</span>
-        </p>
-        <p className="text-xs font-medium text-zinc-400 tracking-wide">{label}</p>
-      </div>
+      <p className="text-xs font-medium text-zinc-300 tracking-wide">{label}</p>
     </div>
   );
 
@@ -850,6 +856,7 @@ export function VideoPlayer({
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
+              <div className="sm:hidden flex items-center">{brandEmblem}</div>
               <div className="hidden sm:flex items-center">{brandWordmark}</div>
               <span className="hidden sm:inline-block w-px h-5 bg-[#d4af37]/40 shrink-0" />
               <div className="min-w-0">
@@ -991,6 +998,7 @@ export function VideoPlayer({
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
+              <div className="sm:hidden flex items-center">{brandEmblem}</div>
               <div className="hidden sm:flex items-center">{brandWordmark}</div>
               <span className="hidden sm:inline-block w-px h-5 bg-[#d4af37]/40 shrink-0" />
               <div className="min-w-0">
@@ -1084,6 +1092,25 @@ export function VideoPlayer({
           />
         ))}
       </video>
+
+      {/* Official Lorito's Film's corner emblem (strictly on own MP4/HLS player only) */}
+      {!errorMessage && !isBuffering && (
+        <div
+          aria-hidden="true"
+          className={`absolute right-4 sm:right-6 ${
+            isFullscreen ? 'top-20 sm:top-24' : 'top-4 sm:top-5'
+          } z-10 pointer-events-none transition-opacity duration-300 ${
+            showControls ? 'opacity-85' : 'opacity-40'
+          }`}
+        >
+          <img
+            src="/assets/aistudio/4999071581992586958_f1e031b1.jpg"
+            alt=""
+            className="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover ring-1 ring-[#d4af37]/50 shadow-lg select-none"
+            draggable={false}
+          />
+        </div>
+      )}
 
       {/* Branded loading screen */}
       {isBuffering && !errorMessage && renderLoadingScreen('Carregando vídeo...')}
@@ -1190,8 +1217,9 @@ export function VideoPlayer({
               </div>
             </button>
 
-            <div className="hidden sm:flex items-center gap-3">
-              {brandWordmark}
+            <div className="flex items-center gap-3">
+              <div className="sm:hidden">{brandEmblem}</div>
+              <div className="hidden sm:flex items-center">{brandWordmark}</div>
             </div>
           </div>
         </div>

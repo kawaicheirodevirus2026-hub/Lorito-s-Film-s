@@ -10,7 +10,6 @@ import {
   Globe,
   KeyRound,
   Layers,
-  Lock,
   Plus,
   RefreshCw,
   Search,
@@ -492,8 +491,13 @@ export function AdminPanel({
     return (
       <div className="max-w-md mx-auto px-4 pt-28 pb-24">
         <div className="bg-[#111114] border border-zinc-800 rounded-2xl p-7 sm:p-8 shadow-2xl">
-          <div className="w-12 h-12 rounded-full bg-[#d4af37]/15 border border-[#d4af37]/40 flex items-center justify-center mx-auto mb-4">
-            <Lock className="w-6 h-6 text-[#d4af37]" />
+          <div className="w-20 h-20 rounded-full mx-auto mb-4 overflow-hidden ring-2 ring-[#d4af37]/50 shadow-[0_0_24px_rgba(212,175,55,0.2)]">
+            <img
+              src="/assets/aistudio/4999071581992586958_f1e031b1.jpg"
+              alt="Lorito's Film's"
+              className="w-full h-full object-cover select-none"
+              draggable={false}
+            />
           </div>
           <h1 className="font-display text-3xl font-extrabold uppercase text-white text-center mb-1.5">
             Painel Administrativo
